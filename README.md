@@ -89,7 +89,14 @@ Two things are pluggable and get compared head to head:
 |-----------|-------|----------|
 | Gemma 4 (untrained) | local Gemma 4 | basic checks only |
 | Gemma 4 (tool-trained) | **same** local Gemma 4 | the four classes + their tools/techniques |
-| Frontier (cloud) | anthropic / openai | tool-trained |
+| Frontier (untrained) | anthropic / openai | basic checks only |
+
+The cloud contender is **untrained** on purpose: it tests whether raw model
+capability can substitute for explicit tool-training. Because detection
+techniques are gated by the specialization (not the model), a larger brain with
+no training still can't run a technique it was never given — so this row shows
+how much the *agent design* matters versus model size. Flip its `training` to
+`"tool-trained"` in `eval/compare.py: default_specs` if you want the other view.
 
 ### What "training" means here (and the path to fine-tuning)
 

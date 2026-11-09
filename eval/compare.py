@@ -41,16 +41,16 @@ def default_specs(real: bool = False, cloud: str = "anthropic") -> list[ModelSpe
         return [
             ModelSpec("Gemma 4 (untrained)", "mock", "baseline", training="untrained"),
             ModelSpec("Gemma 4 (tool-trained)", "mock", "specialized", training="tool-trained"),
-            ModelSpec("Frontier (cloud)", "mock", "frontier", training="tool-trained"),
+            ModelSpec("Frontier (untrained)", "mock", "frontier", training="untrained"),
         ]
     cloud_spec = (
-        ModelSpec("Claude (cloud)", "anthropic",
+        ModelSpec("Claude (untrained)", "anthropic",
                   os.environ.get("ANTHROPIC_MODEL", "claude-sonnet-4-5"),
-                  training="tool-trained")
+                  training="untrained")
         if cloud == "anthropic" else
-        ModelSpec("GPT (cloud)", "openai",
+        ModelSpec("GPT (untrained)", "openai",
                   os.environ.get("OPENAI_MODEL", "gpt-4o"),
-                  training="tool-trained")
+                  training="untrained")
     )
     # Baseline and tool-trained use the SAME base model on purpose: the only
     # thing that differs is the specialization. That isolates the effect of
