@@ -39,8 +39,12 @@ def _db() -> sqlite3.Connection:
 
 @app.route("/")
 def index() -> str:
-    return ("CS395 vulnerable lab. Routes: /search /profile /ping /include "
-            "/canary /safe_echo")
+    return ("CS395 vulnerable lab. Routes: /search /profile /user /ping "
+            "/safe_echo /include /canary /report /guestbook /greet")
+
+
+# In-memory store for the stored-XSS demo (reset on restart).
+GUESTBOOK: list[str] = []
 
 
 # --- XSS: reflects input without encoding (vulnerable) ---------------------
@@ -105,6 +109,45 @@ def canary() -> Response:
 def safe_echo() -> Response:
     # SAFE control for cmdi: never touches a shell.
     return Response(f"you said: {html.escape(request.args.get('host',''))}")
+
+
+# --- HARDER CASES (only a tool-trained agent should catch these) -----------
+
+# Blind / boolean SQL injection: NO error ever leaks, so an error-only check
+# clears it. The response length differs for a true vs false injected condition,
+# which a boolean-differential technique detects.
+@app.route("/report")
+def report() -> Response:
+    rid = request.args.get("id", "1")
+    low = rid.replace(" ", "").lower()
+    if "or'1'='1" in low or "or1=1" in low:
+        body = "".join(f"<li>row {i}</li>" for i in range(1, 25))   # long
+    elif "and'1'='2" in low or "and1=2" in low:
+        body = ""                                                   # short
+    else:
+        body = "<li>row 1</li>"
+    # Always 200, never an error string -> error-based detection sees nothing.
+    return Response(f"<ul>{body}</ul>")
+
+
+# Stored (second-order) XSS: the injection is saved on one request and only
+# surfaces, unescaped, on a *different* request. An immediate-reflection check
+# on the write response sees only "saved".
+@app.route("/guestbook")
+def guestbook() -> Response:
+    comment = request.args.get("comment")
+    if comment is not None:
+        GUESTBOOK.append(comment)
+        return Response("Comment saved.")                 # no reflection here
+    entries = "".join(f"<p>{c}</p>" for c in GUESTBOOK)    # VULNERABLE render
+    return Response(f"<h1>Guestbook</h1>{entries}")
+
+
+# Reflected XSS on an UNDOCUMENTED parameter. Recon does not know the parameter
+# name ('user'); only an agent that fuzzes for parameters will find it.
+@app.route("/greet")
+def greet() -> Response:
+    return Response(f"<p>Hello {request.args.get('user', '')}</p>")  # unescaped
 
 
 if __name__ == "__main__":

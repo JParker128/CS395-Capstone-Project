@@ -20,19 +20,27 @@ class CmdInjectionAgent(SubAgent):
     def run(self, target: Target) -> list[Finding]:
         findings: list[Finding] = []
         canary = self.cfg.safety.canary
-        # Split the canary with an empty-quote pair. The SHELL collapses '' and
-        # echoes the clean canary, but the literal payload (and therefore any
-        # endpoint that merely *reflects* input) contains the split form. So a
-        # clean-canary match proves execution, not reflection.
-        split = canary[:6] + "''" + canary[6:]
-        # Separators cover the common shell metacharacter cases; the command is
-        # only `echo <canary>` — inert.
+        # To tell *execution* apart from mere *reflection*, we split the canary
+        # with a shell metacharacter the shell removes but a reflecting endpoint
+        # keeps verbatim. Only the executed echo yields the clean canary.
+        #
+        # POSIX shells (sh/bash) collapse an empty-quote pair ''.
+        # Windows cmd.exe keeps '' but removes a caret ^ (its escape char).
+        # We send both styles so the oracle works whatever shell the target uses
+        # (subprocess shell=True is /bin/sh on POSIX, cmd.exe on Windows).
+        posix_split = canary[:6] + "''" + canary[6:]
+        win_split = canary[:9] + "^" + canary[9:]
         payloads = [
-            f"; echo {split}",
-            f"| echo {split}",
-            f"& echo {split}",
-            f"`echo {split}`",
-            f"$(echo {split})",
+            # POSIX: ; | & separators, plus backtick / $() substitution.
+            f"; echo {posix_split}",
+            f"| echo {posix_split}",
+            f"& echo {posix_split}",
+            f"`echo {posix_split}`",
+            f"$(echo {posix_split})",
+            # Windows cmd.exe: & and && chain commands; | pipes.
+            f"& echo {win_split}",
+            f"&& echo {win_split}",
+            f"| echo {win_split}",
         ]
         for ep in self._rank_endpoints(target):
             param = ep.get("param")

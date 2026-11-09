@@ -13,14 +13,19 @@ from __future__ import annotations
 
 from agent.schema import Finding, Target, VulnClass, Confidence, Evidence
 from agent.subagents.base import SubAgent
+from agent.specialization import TECH_SQLI_BOOLEAN
 from agent.tools import http, sqlmap
 from agent.tools.runner import ensure_available
 
 # Classic, benign oracle values. A single quote should perturb a broken query;
 # the paired-condition values should produce differing responses if injectable.
+# TRUE and FALSE probes are the SAME length (differ only in the final digit) so
+# that an endpoint which merely *reflects* the input returns equal-length
+# responses -> no false positive. Only a real boolean injection, where the
+# condition changes the result set, produces a length difference.
 ERROR_PROBE = "'"
 TRUE_PROBE = "1' OR '1'='1"
-FALSE_PROBE = "1' AND '1'='2"
+FALSE_PROBE = "1' OR '1'='2"
 SQL_ERROR_HINTS = ("sql syntax", "sqlite", "psycopg", "mysql", "odbc",
                    "unclosed quotation", "sqlalchemy", "near \"")
 
@@ -38,10 +43,16 @@ class SQLiAgent(SubAgent):
 
             err = http.send(ep["url"], param, ERROR_PROBE)
             error_based = any(h in err.text.lower() for h in SQL_ERROR_HINTS)
-            t = http.send(ep["url"], param, TRUE_PROBE)
-            f = http.send(ep["url"], param, FALSE_PROBE)
-            boolean_based = (t.status == 200 and f.status == 200
-                             and len(t.text) != len(f.text))
+
+            # Blind/boolean differential is an advanced technique: only a
+            # tool-trained agent runs it. A generalist sees no error and clears
+            # the endpoint, missing blind injections entirely.
+            boolean_based = False
+            if self.knows(TECH_SQLI_BOOLEAN):
+                t = http.send(ep["url"], param, TRUE_PROBE)
+                f = http.send(ep["url"], param, FALSE_PROBE)
+                boolean_based = (t.status == 200 and f.status == 200
+                                 and len(t.text) != len(f.text))
 
             if not (error_based or boolean_based):
                 findings.append(Finding(
@@ -52,10 +63,12 @@ class SQLiAgent(SubAgent):
                 ))
                 continue
 
-            # A leaked database error is itself definitive evidence. A
-            # boolean-only signal is suggestive, so we escalate to SQLMap for an
-            # authoritative verdict before confirming.
-            confirmed, technique = error_based, ""
+            # A leaked database error is definitive. For a trained agent, a
+            # clean boolean differential (true vs false condition changing the
+            # response) is also definitive evidence of a blind injection. SQLMap
+            # confirms further when available.
+            confirmed = error_based or boolean_based
+            technique = ""
             if ensure_available(self.cfg.tools.sqlmap):
                 full = f"{ep['url']}?{param}=1"
                 _, sqlmap_confirmed, technique = sqlmap.test_param(

@@ -11,17 +11,23 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 
 from config import Config
-from agent.llm import LocalLLM
+from agent.llm import LLM
 from agent.schema import Finding, Target
+from agent.specialization import Specialization, TOOL_TRAINED
 
 
 class SubAgent(ABC):
     name: str = "base"
     vuln_desc: str = ""
 
-    def __init__(self, cfg: Config, llm: LocalLLM):
+    def __init__(self, cfg: Config, llm: LLM, spec: Specialization | None = None):
         self.cfg = cfg
         self.llm = llm
+        # What this agent has been trained on — gates advanced techniques.
+        self.spec = spec or TOOL_TRAINED
+
+    def knows(self, technique: str) -> bool:
+        return self.spec.knows(technique)
 
     @abstractmethod
     def run(self, target: Target) -> list[Finding]:
@@ -39,11 +45,8 @@ class SubAgent(ABC):
             f"{i}: {e.get('url')} param={e.get('param','')}"
             for i, e in enumerate(target.endpoints)
         )
-        system = (
-            "You are a focused web-security testing assistant. You only reason "
-            "about these four vulnerability classes: XSS, SQL injection, command "
-            "injection, RFI/RCE. Be conservative and evidence-driven."
-        )
+        # The system prompt reflects what the agent was trained on.
+        system = self.spec.system_prompt
         user = (
             f"Vulnerability class under test: {self.name} — {self.vuln_desc}\n"
             f"Discovered endpoints:\n{listing}\n\n"

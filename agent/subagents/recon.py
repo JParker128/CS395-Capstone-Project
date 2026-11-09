@@ -5,7 +5,8 @@ from urllib.parse import urljoin
 
 from agent.schema import Finding, Target, VulnClass, Confidence, Evidence
 from agent.subagents.base import SubAgent
-from agent.tools import nmap, gobuster, nikto
+from agent.specialization import TECH_PARAM_DISCOVERY
+from agent.tools import nmap, gobuster, nikto, http
 from agent.tools.runner import ensure_available
 
 
@@ -13,13 +14,22 @@ from agent.tools.runner import ensure_available
 # discovered by crawling; for the controlled lab we seed the obvious ones and
 # let gobuster find the routes.
 SEED_PARAMS = {
-    "/search": "q",       # XSS (vulnerable)
-    "/profile": "name",   # XSS-safe control
-    "/user": "id",        # SQLi (vulnerable)
-    "/ping": "host",      # command injection (vulnerable)
-    "/safe_echo": "host", # command-injection-safe control
-    "/include": "page",   # RFI/LFI (vulnerable)
+    "/search": "q",        # XSS reflected (vulnerable)
+    "/profile": "name",    # XSS-safe control
+    "/user": "id",         # SQLi error-based (vulnerable)
+    "/ping": "host",       # command injection (vulnerable)
+    "/safe_echo": "host",  # command-injection-safe control
+    "/include": "page",    # RFI/LFI (vulnerable)
+    "/report": "id",       # blind/boolean SQLi (vulnerable, no error leak)
+    "/guestbook": "comment",  # stored XSS (vulnerable, second-order)
+    "/greet": "",          # reflected XSS on an UNDOCUMENTED param -> discover it
 }
+
+# Common parameter names a trained agent fuzzes when an endpoint exposes no
+# documented parameter. Represents tooling/technique knowledge the baseline lacks.
+PARAM_WORDLIST = ["user", "name", "q", "id", "search", "query",
+                  "page", "comment", "input", "data"]
+PARAM_PROBE = "paramprobe395"
 
 
 class ReconAgent(SubAgent):
@@ -58,4 +68,17 @@ class ReconAgent(SubAgent):
                 "url": urljoin(target.base_url, path),
                 "param": param,
             })
+
+        # Parameter discovery (tool-trained only): fuzz common names on any
+        # endpoint with no documented parameter, and adopt one whose value is
+        # reflected. This is how the undocumented /greet?user= gets found.
+        if self.knows(TECH_PARAM_DISCOVERY):
+            for ep in target.endpoints:
+                if ep["param"]:
+                    continue
+                for cand in PARAM_WORDLIST:
+                    probe = http.send(ep["url"], cand, PARAM_PROBE)
+                    if PARAM_PROBE in probe.text:
+                        ep["param"] = cand
+                        break
         return findings

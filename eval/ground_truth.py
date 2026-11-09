@@ -14,12 +14,17 @@ from agent.schema import VulnClass
 
 GROUND_TRUTH = [
     # (vuln_class, path, param, vulnerable?)
-    (VulnClass.XSS,     "/search", "q",    True),
+    # --- basic cases: a generalist agent can catch these ---
+    (VulnClass.XSS,     "/search", "q",    True),     # reflected
     (VulnClass.XSS,     "/profile", "name", False),   # safe control
-    (VulnClass.SQLI,    "/user",   "id",   True),
+    (VulnClass.SQLI,    "/user",   "id",   True),     # error-based
     (VulnClass.CMDI,    "/ping",   "host", True),
     (VulnClass.CMDI,    "/safe_echo", "host", False), # safe control
     (VulnClass.RFI_RCE, "/include", "page", True),
+    # --- harder cases: only a tool-trained agent should catch these ---
+    (VulnClass.SQLI,    "/report", "id",   True),     # blind / boolean (no error)
+    (VulnClass.XSS,     "/guestbook", "comment", True),  # stored / second-order
+    (VulnClass.XSS,     "/greet",  "user", True),     # reflected on undocumented param
 ]
 
 

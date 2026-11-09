@@ -80,14 +80,36 @@ python -m eval.harness --model gemma3 --compare-baseline
 
 ## Three-way comparison + dashboard
 
-The agent's reasoning layer is pluggable (`agent/llm.py`), so the *same* agent
-can be driven by three different brains and compared head to head:
+Two things are pluggable and get compared head to head:
 
-| Brain | Provider | How |
-|-------|----------|-----|
-| Gemma 4, untrained | local | stock Ollama tag (baseline) |
-| Gemma 4, fine-tuned | local | your specialized tag |
-| Frontier model | anthropic / openai | cloud API, via `requests` (no SDK needed) |
+- the **brain** (`agent/llm.py`) — local Gemma 4, or a frontier cloud model;
+- the **training** (`agent/specialization.py`) — `untrained` vs `tool-trained`.
+
+| Contender | Brain | Training |
+|-----------|-------|----------|
+| Gemma 4 (untrained) | local Gemma 4 | basic checks only |
+| Gemma 4 (tool-trained) | **same** local Gemma 4 | the four classes + their tools/techniques |
+| Frontier (cloud) | anthropic / openai | tool-trained |
+
+### What "training" means here (and the path to fine-tuning)
+
+The baseline and tool-trained contenders use the **same base model** on purpose —
+the only thing that differs is the specialization, so the comparison isolates the
+effect of *training on the tools* from the effect of the *model*.
+
+A specialization (`agent/specialization.py`) currently controls two things: the
+system prompt the model reasons with, and which **detection techniques** each
+subagent is allowed to run. The `untrained` profile knows only textbook checks
+(immediate reflection, error-based SQLi). The `tool-trained` profile adds the
+techniques that need method: **blind/boolean SQLi**, **stored (second-order) XSS**,
+and **parameter discovery**. On the harder lab endpoints, only the tool-trained
+agent catches the vuln — so recall roughly doubles.
+
+This is deliberately decoupled from model weights so the experiment runs **without
+a fine-tuned model** (which may be out of scope this term). The forward path, left
+open for future work: replace the hand-authored `tool-trained` profile with a
+genuinely fine-tuned Gemma 4 that has *learned* these techniques from the data in
+`train/`. The agent code doesn't change — only where the knowledge comes from.
 
 ### Terminal dashboard (the thing to show off)
 
@@ -115,8 +137,10 @@ python -m eval.compare --real --cloud anthropic
 ### Environment variables for real runs
 
 ```
-BASELINE_MODEL     local Ollama tag for the untrained model   (default: gemma4)
-TUNED_MODEL        local Ollama tag for the fine-tuned model   (default: gemma4-pentest)
+BASELINE_MODEL     local Ollama tag for both Gemma contenders  (default: gemma4)
+TUNED_MODEL        tag for the tool-trained slot; defaults to BASELINE_MODEL so
+                   both Gemma rows use the same weights and only the training
+                   differs. Point it at a fine-tuned tag if/when you make one.
 ANTHROPIC_API_KEY  required for --cloud anthropic
 ANTHROPIC_MODEL    cloud model id                              (default: claude-sonnet-4-5)
 OPENAI_API_KEY     required for --cloud openai

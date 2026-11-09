@@ -33,15 +33,28 @@ def _path(url: str) -> str:
     return urlparse(url).path or "/"
 
 
-def detection_matrix(report: dict) -> dict[str, bool]:
-    """Which of the four classes this brain confirmed at the right endpoint."""
-    vuln_eps = {(c.value, p) for (c, p, _par) in expected_vulnerable()}
+def detection_matrix(report: dict) -> dict[str, tuple[int, int]]:
+    """Per class: (vulnerable endpoints confirmed, total vulnerable endpoints)."""
+    vuln_eps = [(c.value, p) for (c, p, _par) in expected_vulnerable()]
     confirmed = {(f["vuln_class"], _path(f["url"]))
                  for f in report["findings"]
                  if f["confidence"] == "confirmed"}
-    return {cls: ((cls, next(p for (c, p) in vuln_eps if c == cls)) in confirmed)
-            if any(c == cls for (c, p) in vuln_eps) else False
-            for cls in CLASS_ORDER}
+    out: dict[str, tuple[int, int]] = {}
+    for cls in CLASS_ORDER:
+        eps = [p for (c, p) in vuln_eps if c == cls]
+        found = sum(1 for p in eps if (cls, p) in confirmed)
+        out[cls] = (found, len(eps))
+    return out
+
+
+def _mark(found: int, total: int) -> str:
+    if total == 0:
+        return ui.c("–", "grey")
+    if found == total:
+        return ui.c("✓", "green")
+    if found == 0:
+        return ui.c("✗", "red")
+    return ui.c(f"{found}/{total}", "yellow")
 
 
 def _metric_cell(value, good: bool | None = None) -> str:
@@ -64,8 +77,7 @@ def live_header(spec: ModelSpec) -> None:
 
 def live_result(spec: ModelSpec, report: dict, sc: Scorecard) -> None:
     mat = detection_matrix(report)
-    marks = " ".join(
-        ui.c("✓", "green") if mat[cl] else ui.c("✗", "red") for cl in CLASS_ORDER)
+    marks = " ".join(_mark(*mat[cl]) for cl in CLASS_ORDER)
     verdict = (ui.c("ALL FOUND", "green", "bold") if sc.misses == 0
                else ui.c(f"{sc.misses} MISSED", "red", "bold"))
     prefix = "\r" if ui.IS_TTY else ""
@@ -105,8 +117,7 @@ def render_matrix(results) -> str:
     rows = []
     for spec, report, _sc in results:
         mat = detection_matrix(report)
-        cells = [ui.c("✓", "green") if mat[c] else ui.c("✗", "red")
-                 for c in CLASS_ORDER]
+        cells = [_mark(*mat[c]) for c in CLASS_ORDER]
         rows.append([spec.label] + cells)
     return ui.table(headers, rows, aligns)
 
@@ -148,11 +159,13 @@ def main() -> None:
     # Headline takeaway.
     by_label = {s.label: sc for s, _r, sc in results}
     base = next((sc for l, sc in by_label.items() if "untrained" in l.lower()), None)
-    tuned = next((sc for l, sc in by_label.items() if "fine" in l.lower()), None)
+    tuned = next((sc for l, sc in by_label.items() if "trained" in l.lower()
+                  and "untrained" not in l.lower()), None)
     if base and tuned:
         print(ui.c("  Takeaway: ", "bold")
-              + f"fine-tuning changed recall {base.recall:.2f} → {tuned.recall:.2f} "
-              + f"and probes {base.endpoints_tested} → {tuned.endpoints_tested}.")
+              + f"tool-training changed recall {base.recall:.2f} → {tuned.recall:.2f} "
+              + f"({base.true_positives} → {tuned.true_positives} of "
+              + f"{tuned.total_expected} vulns found).")
     if not args.real:
         print(ui.c("  Note: brains are SIMULATED stand-ins so the dashboard runs "
                    "with zero setup.", "yellow", "dim"))

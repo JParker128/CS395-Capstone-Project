@@ -20,6 +20,7 @@ from urllib.parse import urlparse
 from config import Config
 from agent.llm import LLM, LocalLLM
 from agent.schema import Finding, Target, Confidence, VulnClass
+from agent.specialization import Specialization, TOOL_TRAINED
 from agent.subagents.recon import ReconAgent
 from agent.subagents.xss import XSSAgent
 from agent.subagents.sqli import SQLiAgent
@@ -31,10 +32,13 @@ SPECIALISTS = [XSSAgent, SQLiAgent, CmdInjectionAgent, RFIRCEAgent]
 
 
 class Coordinator:
-    def __init__(self, cfg: Config, llm: LLM | None = None):
+    def __init__(self, cfg: Config, llm: LLM | None = None,
+                 spec: Specialization | None = None):
         self.cfg = cfg
         # Any brain can drive the agent; defaults to the local Gemma 4 model.
         self.llm = llm or LocalLLM(cfg.llm)
+        # What the agent has been trained on (basic vs tool-trained).
+        self.spec = spec or TOOL_TRAINED
         self.transcript: list[dict] = []
 
     # ---- safety -----------------------------------------------------------
@@ -61,14 +65,14 @@ class Coordinator:
         all_findings: list[Finding] = []
 
         # 1. Recon builds the attack surface.
-        recon = ReconAgent(self.cfg, self.llm)
+        recon = ReconAgent(self.cfg, self.llm, self.spec)
         all_findings += recon.run(target)
         self._log("recon", {"endpoints": len(target.endpoints),
                              "services": len(target.services)})
 
         # 2. Specialists.
         for cls in SPECIALISTS:
-            agent = cls(self.cfg, self.llm)
+            agent = cls(self.cfg, self.llm, self.spec)
             fs = agent.run(target)
             all_findings += fs
             self._log(agent.name, [f.to_dict() for f in fs])
@@ -88,6 +92,7 @@ class Coordinator:
         report = {
             "target": base_url,
             "model": getattr(self.llm, "label", self.cfg.llm.model),
+            "training": self.spec.label,
             "elapsed_s": elapsed,
             "tool_calls": len(self.transcript),
             # Real efficiency signal: how many endpoint probes the agent chose to

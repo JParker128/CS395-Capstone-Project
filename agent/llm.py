@@ -160,12 +160,12 @@ class MockProfile:
 # Named profiles used by the demo. These are SIMULATED stand-ins, not claims
 # about any real model's accuracy.
 MOCK_PROFILES = {
-    # Untrained local model: broad, unfocused, and misses the subtle RFI/RCE.
-    "baseline": MockProfile(explore="all", blind_spots=("rfi_rce",), latency_s=0.0),
-    # Fine-tuned local model: focused on the right endpoints, catches all four.
+    # Generalist local model: ranks broadly / unfocused (tests more endpoints).
+    "baseline": MockProfile(explore="all", blind_spots=(), latency_s=0.0),
+    # Specialized local model: focuses on the class-relevant endpoints.
     "specialized": MockProfile(explore="class", blind_spots=(), latency_s=0.0),
-    # Frontier cloud model: tightest focus, complete (network latency added).
-    "frontier": MockProfile(explore="vuln_only", blind_spots=(), latency_s=0.02),
+    # Frontier cloud model: focused, with a little simulated network latency.
+    "frontier": MockProfile(explore="class", blind_spots=(), latency_s=0.01),
 }
 
 
@@ -219,8 +219,8 @@ class MockLLM:
 # Hints that map an endpoint to the class it is most relevant to. Used only by
 # the mock to simulate class-aware ranking.
 _CLASS_HINTS = {
-    "xss": ("/search", "/profile"),
-    "sqli": ("/user",),
+    "xss": ("/search", "/profile", "/guestbook", "/greet"),
+    "sqli": ("/user", "/report"),
     "cmdi": ("/ping", "/safe_echo"),
     "rfi_rce": ("/include",),
 }
@@ -254,10 +254,11 @@ def _is_vuln_ep(url: str, vclass: str) -> bool:
 # --------------------------------------------------------------------------- #
 @dataclass
 class ModelSpec:
-    """One brain to benchmark."""
+    """One contender to benchmark: a brain + what it was trained on."""
     label: str                      # shown in the UI
     provider: str                   # local | anthropic | openai | mock
     model: str = ""                 # model tag / id (or mock profile name)
+    training: str = "tool-trained"  # specialization profile: untrained | tool-trained
 
     def build(self, base_cfg: LLMConfig) -> LLM:
         return make_llm(self, base_cfg)

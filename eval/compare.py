@@ -23,6 +23,7 @@ import time
 from config import Config, load
 from agent.coordinator import Coordinator
 from agent.llm import ModelSpec
+from agent.specialization import get as get_spec
 from eval.harness import score
 from eval.metrics import Scorecard
 
@@ -38,22 +39,27 @@ def default_specs(real: bool = False, cloud: str = "anthropic") -> list[ModelSpe
     """
     if not real:
         return [
-            ModelSpec("Gemma 4 (untrained)", "mock", "baseline"),
-            ModelSpec("Gemma 4 (fine-tuned)", "mock", "specialized"),
-            ModelSpec("Frontier (cloud)", "mock", "frontier"),
+            ModelSpec("Gemma 4 (untrained)", "mock", "baseline", training="untrained"),
+            ModelSpec("Gemma 4 (tool-trained)", "mock", "specialized", training="tool-trained"),
+            ModelSpec("Frontier (cloud)", "mock", "frontier", training="tool-trained"),
         ]
     cloud_spec = (
         ModelSpec("Claude (cloud)", "anthropic",
-                  os.environ.get("ANTHROPIC_MODEL", "claude-sonnet-4-5"))
+                  os.environ.get("ANTHROPIC_MODEL", "claude-sonnet-4-5"),
+                  training="tool-trained")
         if cloud == "anthropic" else
         ModelSpec("GPT (cloud)", "openai",
-                  os.environ.get("OPENAI_MODEL", "gpt-4o"))
+                  os.environ.get("OPENAI_MODEL", "gpt-4o"),
+                  training="tool-trained")
     )
+    # Baseline and tool-trained use the SAME base model on purpose: the only
+    # thing that differs is the specialization. That isolates the effect of
+    # training from the effect of the model.
+    base_model = os.environ.get("BASELINE_MODEL", "gemma4")
     return [
-        ModelSpec("Gemma 4 (untrained)", "local",
-                  os.environ.get("BASELINE_MODEL", "gemma4")),
-        ModelSpec("Gemma 4 (fine-tuned)", "local",
-                  os.environ.get("TUNED_MODEL", "gemma4-pentest")),
+        ModelSpec("Gemma 4 (untrained)", "local", base_model, training="untrained"),
+        ModelSpec("Gemma 4 (tool-trained)", "local",
+                  os.environ.get("TUNED_MODEL", base_model), training="tool-trained"),
         cloud_spec,
     ]
 
@@ -61,7 +67,8 @@ def default_specs(real: bool = False, cloud: str = "anthropic") -> list[ModelSpe
 def run_spec(spec: ModelSpec, cfg: Config, target: str = LAB_URL
              ) -> tuple[dict, Scorecard]:
     llm = spec.build(cfg.llm)
-    report = Coordinator(cfg, llm=llm).assess(target)
+    specialization = get_spec(spec.training)
+    report = Coordinator(cfg, llm=llm, spec=specialization).assess(target)
     sc = score(report)
     return report, sc
 
