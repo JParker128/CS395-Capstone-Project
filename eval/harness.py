@@ -29,7 +29,8 @@ def _path_of(url: str) -> str:
 def score(report: dict) -> Scorecard:
     sc = Scorecard(total_expected=len(expected_vulnerable()),
                    elapsed_s=report.get("elapsed_s", 0.0),
-                   steps=report.get("tool_calls", 0))
+                   steps=report.get("tool_calls", 0),
+                   endpoints_tested=report.get("endpoints_tested", 0))
 
     confirmed = {
         (f["vuln_class"], _path_of(f["url"]), f["parameter"])

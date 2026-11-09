@@ -1,54 +1,279 @@
-"""Local LLM wrapper.
+"""LLM providers for the agent.
 
-Thin client over a local Ollama server. The point of keeping this tiny and
-swappable is the experiment: run the *same* agent code against a baseline model
-tag and a fine-tuned tag, changing only `config.llm.model`.
+The agent's reasoning layer is pluggable so the *same* agent code can be driven
+by three different brains and compared head to head:
+
+  * LocalLLM     -> Gemma 4 on a local Ollama server (baseline and fine-tuned).
+  * AnthropicLLM -> a frontier cloud model via the Anthropic HTTP API.
+  * OpenAILLM    -> a frontier cloud model via the OpenAI HTTP API.
+  * MockLLM      -> a deterministic, offline stand-in with skill "profiles" so
+                    the dashboard and comparison run with zero setup. Clearly
+                    labelled as simulated wherever results are shown.
+
+Cloud providers are called over plain HTTP with `requests` (no vendor SDK), so
+the project installs with just flask + requests.
 """
 from __future__ import annotations
 
 import json
+import os
+import time
+from dataclasses import dataclass
+from typing import Protocol
+
 import requests
 
 from config import LLMConfig
 
 
+# --------------------------------------------------------------------------- #
+#  Common interface
+# --------------------------------------------------------------------------- #
+class LLM(Protocol):
+    label: str
+
+    def complete(self, system: str, user: str) -> str: ...
+    def complete_json(self, system: str, user: str) -> dict: ...
+
+
+def _extract_json(text: str) -> dict:
+    start, end = text.find("{"), text.rfind("}")
+    if start == -1 or end == -1:
+        return {}
+    try:
+        return json.loads(text[start : end + 1])
+    except json.JSONDecodeError:
+        return {}
+
+
+# --------------------------------------------------------------------------- #
+#  Local (Ollama) — Gemma 4
+# --------------------------------------------------------------------------- #
 class LocalLLM:
-    def __init__(self, cfg: LLMConfig):
+    def __init__(self, cfg: LLMConfig, label: str | None = None):
         self.cfg = cfg
+        self.label = label or f"local:{cfg.model}"
 
     def complete(self, system: str, user: str) -> str:
-        """Single-turn completion. Returns raw text."""
         payload = {
             "model": self.cfg.model,
             "stream": False,
-            "options": {
-                "temperature": self.cfg.temperature,
-                "num_predict": self.cfg.max_tokens,
-            },
-            "messages": [
-                {"role": "system", "content": system},
-                {"role": "user", "content": user},
-            ],
+            "options": {"temperature": self.cfg.temperature,
+                        "num_predict": self.cfg.max_tokens},
+            "messages": [{"role": "system", "content": system},
+                         {"role": "user", "content": user}],
         }
-        r = requests.post(
-            f"{self.cfg.base_url}/api/chat",
-            json=payload,
-            timeout=self.cfg.timeout_s,
-        )
+        r = requests.post(f"{self.cfg.base_url}/api/chat", json=payload,
+                          timeout=self.cfg.timeout_s)
         r.raise_for_status()
         return r.json()["message"]["content"]
 
     def complete_json(self, system: str, user: str) -> dict:
-        """Completion that is expected to return JSON.
+        return _extract_json(self.complete(system, user))
 
-        Models drift from strict JSON, so we extract the first {...} block and
-        fall back to an empty dict rather than crashing a run.
-        """
-        text = self.complete(system, user)
-        start, end = text.find("{"), text.rfind("}")
-        if start == -1 or end == -1:
-            return {}
-        try:
-            return json.loads(text[start : end + 1])
-        except json.JSONDecodeError:
-            return {}
+
+# --------------------------------------------------------------------------- #
+#  Anthropic cloud
+# --------------------------------------------------------------------------- #
+class AnthropicLLM:
+    def __init__(self, cfg: LLMConfig, label: str | None = None):
+        self.cfg = cfg
+        self.label = label or f"anthropic:{cfg.model}"
+        self.api_key = os.environ.get("ANTHROPIC_API_KEY", "")
+
+    def complete(self, system: str, user: str) -> str:
+        if not self.api_key:
+            raise RuntimeError("ANTHROPIC_API_KEY not set")
+        body = {
+            "model": self.cfg.model,
+            "max_tokens": self.cfg.max_tokens,
+            "temperature": self.cfg.temperature,
+            "system": system,
+            "messages": [{"role": "user", "content": user}],
+        }
+        r = requests.post(
+            "https://api.anthropic.com/v1/messages",
+            headers={"x-api-key": self.api_key,
+                     "anthropic-version": "2023-06-01",
+                     "content-type": "application/json"},
+            json=body, timeout=self.cfg.timeout_s)
+        r.raise_for_status()
+        parts = r.json().get("content", [])
+        return "".join(p.get("text", "") for p in parts if p.get("type") == "text")
+
+    def complete_json(self, system: str, user: str) -> dict:
+        return _extract_json(self.complete(system, user))
+
+
+# --------------------------------------------------------------------------- #
+#  OpenAI cloud
+# --------------------------------------------------------------------------- #
+class OpenAILLM:
+    def __init__(self, cfg: LLMConfig, label: str | None = None):
+        self.cfg = cfg
+        self.label = label or f"openai:{cfg.model}"
+        self.api_key = os.environ.get("OPENAI_API_KEY", "")
+
+    def complete(self, system: str, user: str) -> str:
+        if not self.api_key:
+            raise RuntimeError("OPENAI_API_KEY not set")
+        body = {
+            "model": self.cfg.model,
+            "max_tokens": self.cfg.max_tokens,
+            "temperature": self.cfg.temperature,
+            "messages": [{"role": "system", "content": system},
+                         {"role": "user", "content": user}],
+        }
+        r = requests.post(
+            "https://api.openai.com/v1/chat/completions",
+            headers={"Authorization": f"Bearer {self.api_key}",
+                     "content-type": "application/json"},
+            json=body, timeout=self.cfg.timeout_s)
+        r.raise_for_status()
+        return r.json()["choices"][0]["message"]["content"]
+
+    def complete_json(self, system: str, user: str) -> dict:
+        return _extract_json(self.complete(system, user))
+
+
+# --------------------------------------------------------------------------- #
+#  Mock — offline, deterministic, skill-profiled
+# --------------------------------------------------------------------------- #
+@dataclass
+class MockProfile:
+    """Simulated reasoning quality for the offline demo.
+
+    `explore`     : how the brain narrows the attack surface each specialist
+                    probes — the efficiency lever.
+                      "all"       -> test every discovered endpoint (unfocused).
+                      "class"     -> test endpoints relevant to the class.
+                      "vuln_only" -> test only the most promising endpoint.
+    `blind_spots` : vuln classes it under-weights and skips entirely, modelling
+                    a recall gap (e.g. an untrained model missing RFI/RCE).
+    `latency_s`   : simulated per-call reasoning latency.
+    """
+    explore: str = "class"
+    blind_spots: tuple[str, ...] = ()
+    latency_s: float = 0.0
+
+
+# Named profiles used by the demo. These are SIMULATED stand-ins, not claims
+# about any real model's accuracy.
+MOCK_PROFILES = {
+    # Untrained local model: broad, unfocused, and misses the subtle RFI/RCE.
+    "baseline": MockProfile(explore="all", blind_spots=("rfi_rce",), latency_s=0.0),
+    # Fine-tuned local model: focused on the right endpoints, catches all four.
+    "specialized": MockProfile(explore="class", blind_spots=(), latency_s=0.0),
+    # Frontier cloud model: tightest focus, complete (network latency added).
+    "frontier": MockProfile(explore="vuln_only", blind_spots=(), latency_s=0.02),
+}
+
+
+class MockLLM:
+    """Deterministic reasoning stand-in.
+
+    Handles the two JSON prompts the agent issues: endpoint ranking and
+    escalation. Ranking is where "skill" shows up — it decides which endpoints
+    each specialist will actually probe.
+    """
+    def __init__(self, profile: MockProfile, label: str):
+        self.profile = profile
+        self.label = label
+
+    def complete(self, system: str, user: str) -> str:
+        return json.dumps(self.complete_json(system, user))
+
+    def complete_json(self, system: str, user: str) -> dict:
+        if self.profile.latency_s:
+            time.sleep(self.profile.latency_s)
+        # Escalation prompt.
+        if "escalate" in user:
+            return {"escalate": False}
+        # Ranking prompt: lines look like "<i>: <url> param=<p>".
+        if "relevant" in user:
+            vclass = _class_in_prompt(user)
+            # A blind spot means the brain skips this class entirely -> miss.
+            if vclass in self.profile.blind_spots:
+                return {"relevant": []}
+            idx: list[int] = []
+            for line in user.splitlines():
+                line = line.strip()
+                if not line or ":" not in line or "param=" not in line:
+                    continue
+                try:
+                    i = int(line.split(":", 1)[0])
+                except ValueError:
+                    continue
+                url = line.split(":", 1)[1]
+                keep = (
+                    self.profile.explore == "all"
+                    or (self.profile.explore == "class" and _looks_like(url, vclass))
+                    or (self.profile.explore == "vuln_only" and _is_vuln_ep(url, vclass))
+                )
+                if keep:
+                    idx.append(i)
+            return {"relevant": idx}
+        return {}
+
+
+# Hints that map an endpoint to the class it is most relevant to. Used only by
+# the mock to simulate class-aware ranking.
+_CLASS_HINTS = {
+    "xss": ("/search", "/profile"),
+    "sqli": ("/user",),
+    "cmdi": ("/ping", "/safe_echo"),
+    "rfi_rce": ("/include",),
+}
+
+
+def _class_in_prompt(user: str) -> str:
+    low = user.lower()
+    for c in ("rfi_rce", "sqli", "cmdi", "xss"):
+        if c in low or c.replace("_", "/") in low:
+            return c
+    return ""
+
+
+def _looks_like(url: str, vclass: str) -> bool:
+    return any(h in url for h in _CLASS_HINTS.get(vclass, ()))
+
+
+# The single vulnerable endpoint per class (the rest are safe controls). Used by
+# the "vuln_only" (frontier) profile to simulate tightest-possible focus.
+_VULN_ENDPOINT = {"xss": "/search", "sqli": "/user",
+                  "cmdi": "/ping", "rfi_rce": "/include"}
+
+
+def _is_vuln_ep(url: str, vclass: str) -> bool:
+    ep = _VULN_ENDPOINT.get(vclass)
+    return bool(ep) and ep in url
+
+
+# --------------------------------------------------------------------------- #
+#  Spec + factory
+# --------------------------------------------------------------------------- #
+@dataclass
+class ModelSpec:
+    """One brain to benchmark."""
+    label: str                      # shown in the UI
+    provider: str                   # local | anthropic | openai | mock
+    model: str = ""                 # model tag / id (or mock profile name)
+
+    def build(self, base_cfg: LLMConfig) -> LLM:
+        return make_llm(self, base_cfg)
+
+
+def make_llm(spec: ModelSpec, base_cfg: LLMConfig) -> LLM:
+    cfg = LLMConfig(base_url=base_cfg.base_url, model=spec.model or base_cfg.model,
+                    temperature=base_cfg.temperature,
+                    max_tokens=base_cfg.max_tokens, timeout_s=base_cfg.timeout_s)
+    if spec.provider == "local":
+        return LocalLLM(cfg, label=spec.label)
+    if spec.provider == "anthropic":
+        return AnthropicLLM(cfg, label=spec.label)
+    if spec.provider == "openai":
+        return OpenAILLM(cfg, label=spec.label)
+    if spec.provider == "mock":
+        profile = MOCK_PROFILES.get(spec.model, MockProfile())
+        return MockLLM(profile, label=spec.label)
+    raise ValueError(f"unknown provider: {spec.provider}")

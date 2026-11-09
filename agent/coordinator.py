@@ -18,7 +18,7 @@ import time
 from urllib.parse import urlparse
 
 from config import Config
-from agent.llm import LocalLLM
+from agent.llm import LLM, LocalLLM
 from agent.schema import Finding, Target, Confidence, VulnClass
 from agent.subagents.recon import ReconAgent
 from agent.subagents.xss import XSSAgent
@@ -31,9 +31,10 @@ SPECIALISTS = [XSSAgent, SQLiAgent, CmdInjectionAgent, RFIRCEAgent]
 
 
 class Coordinator:
-    def __init__(self, cfg: Config):
+    def __init__(self, cfg: Config, llm: LLM | None = None):
         self.cfg = cfg
-        self.llm = LocalLLM(cfg.llm)
+        # Any brain can drive the agent; defaults to the local Gemma 4 model.
+        self.llm = llm or LocalLLM(cfg.llm)
         self.transcript: list[dict] = []
 
     # ---- safety -----------------------------------------------------------
@@ -80,11 +81,18 @@ class Coordinator:
                 self._log("escalate", f.to_dict())
 
         elapsed = round(time.time() - started, 2)
+        four_classes = {VulnClass.XSS.value, VulnClass.SQLI.value,
+                        VulnClass.CMDI.value, VulnClass.RFI_RCE.value}
+        endpoints_tested = sum(
+            1 for f in all_findings if f.vuln_class.value in four_classes)
         report = {
             "target": base_url,
-            "model": self.cfg.llm.model,
+            "model": getattr(self.llm, "label", self.cfg.llm.model),
             "elapsed_s": elapsed,
             "tool_calls": len(self.transcript),
+            # Real efficiency signal: how many endpoint probes the agent chose to
+            # run. A better-reasoning brain narrows to the right endpoints.
+            "endpoints_tested": endpoints_tested,
             "findings": [f.to_dict() for f in all_findings],
             "transcript": self.transcript,
         }

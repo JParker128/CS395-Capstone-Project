@@ -33,8 +33,11 @@ destructive payload.
 pentest-agent/
   config.py              # central configuration
   run.py                 # CLI entrypoint: run the agent against a target
+  demo/
+    tui.py               # terminal dashboard (3-way comparison, stdlib only)
+    ui.py                # tiny ANSI table/colour helpers
   agent/
-    llm.py               # local model wrapper (baseline vs fine-tuned)
+    llm.py               # pluggable brains: local Gemma 4, Anthropic, OpenAI, mock
     coordinator.py       # orchestrating agent
     schema.py            # Finding / Evidence dataclasses
     subagents/
@@ -75,8 +78,60 @@ python run.py --target http://127.0.0.1:5000 --model gemma3
 python -m eval.harness --model gemma3 --compare-baseline
 ```
 
-## Baseline vs. specialized comparison
+## Three-way comparison + dashboard
 
-`eval/harness.py` runs the same target twice — once with `--model` pointed at the
-stock model and once at your fine-tuned tag — and writes a side-by-side metrics
-table. That comparison is the core experimental result for the project.
+The agent's reasoning layer is pluggable (`agent/llm.py`), so the *same* agent
+can be driven by three different brains and compared head to head:
+
+| Brain | Provider | How |
+|-------|----------|-----|
+| Gemma 4, untrained | local | stock Ollama tag (baseline) |
+| Gemma 4, fine-tuned | local | your specialized tag |
+| Frontier model | anthropic / openai | cloud API, via `requests` (no SDK needed) |
+
+### Terminal dashboard (the thing to show off)
+
+```bash
+# zero-setup: runs with SIMULATED brains so you can see the whole UI immediately
+python -m demo.tui
+
+# the real benchmark once models are set up:
+ollama serve
+export ANTHROPIC_API_KEY=sk-...        # or OPENAI_API_KEY
+python -m demo.tui --real --cloud anthropic
+```
+
+It starts the lab, runs all three brains against it live, and prints a
+colourised scorecard plus a per-vulnerability detection matrix. Standard library
+only — no `rich` dependency.
+
+### Plain table (for the report)
+
+```bash
+python -m eval.compare            # simulated
+python -m eval.compare --real --cloud anthropic
+```
+
+### Environment variables for real runs
+
+```
+BASELINE_MODEL     local Ollama tag for the untrained model   (default: gemma4)
+TUNED_MODEL        local Ollama tag for the fine-tuned model   (default: gemma4-pentest)
+ANTHROPIC_API_KEY  required for --cloud anthropic
+ANTHROPIC_MODEL    cloud model id                              (default: claude-sonnet-4-5)
+OPENAI_API_KEY     required for --cloud openai
+OPENAI_MODEL       cloud model id                              (default: gpt-4o)
+```
+
+> The cloud model only does the agent's *reasoning* (which endpoints to probe,
+> whether to escalate). The probes themselves are the same benign, local-lab
+> checks. Note that using a cloud model sends the target's endpoint/response
+> context off your machine — the local Gemma 4 path keeps everything on-box,
+> which is one of the trade-offs worth discussing in your write-up.
+
+### Simulated mode
+
+With no models configured, `demo.tui` and `eval.compare` use deterministic
+*simulated* brains (`agent/llm.py: MOCK_PROFILES`) purely so the UI runs with
+zero setup. They are clearly labelled SIMULATED and are not claims about any
+real model — swap in `--real` for actual measurements.

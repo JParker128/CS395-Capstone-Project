@@ -57,7 +57,9 @@ class SubAgent(ABC):
             return target.endpoints
         idx = data.get("relevant")
         if not isinstance(idx, list):
+            # Unusable output (not a list) -> fall back to testing everything.
             return target.endpoints
-        picked = [target.endpoints[i] for i in idx
-                  if isinstance(i, int) and 0 <= i < len(target.endpoints)]
-        return picked or target.endpoints
+        # A valid (possibly empty) selection is respected: deliberately choosing
+        # to skip a class is different from producing garbage.
+        return [target.endpoints[i] for i in idx
+                if isinstance(i, int) and 0 <= i < len(target.endpoints)]

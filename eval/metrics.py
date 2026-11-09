@@ -13,6 +13,7 @@ class Scorecard:
     total_expected: int = 0
     elapsed_s: float = 0.0
     steps: int = 0
+    endpoints_tested: int = 0       # efficiency: probes the brain chose to run
 
     @property
     def precision(self) -> float:
