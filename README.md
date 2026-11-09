@@ -152,6 +152,12 @@ ANTHROPIC_API_KEY  required for --cloud anthropic
 ANTHROPIC_MODEL    cloud model id                              (default: claude-sonnet-4-5)
 OPENAI_API_KEY     required for --cloud openai
 OPENAI_MODEL       cloud model id                              (default: gpt-4o)
+
+# Microsoft Foundry / Azure OpenAI  (--cloud foundry)
+AZURE_OPENAI_ENDPOINT     e.g. https://<resource>.openai.azure.com
+AZURE_OPENAI_API_KEY      the resource key
+AZURE_OPENAI_DEPLOYMENT   your deployment name (e.g. the gpt-5.4-pro deployment)
+AZURE_OPENAI_API_VERSION  api version (default: 2024-10-21)
 ```
 
 > The cloud model only does the agent's *reasoning* (which endpoints to probe,

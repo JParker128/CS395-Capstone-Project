@@ -126,7 +126,8 @@ def main() -> None:
     ap = argparse.ArgumentParser(description="Pentest-agent comparison dashboard")
     ap.add_argument("--real", action="store_true",
                     help="use real local + cloud models instead of simulated")
-    ap.add_argument("--cloud", choices=["anthropic", "openai"], default="anthropic")
+    ap.add_argument("--cloud", choices=["anthropic", "openai", "foundry"],
+                    default="anthropic")
     ap.add_argument("--no-lab", action="store_true")
     args = ap.parse_args()
 

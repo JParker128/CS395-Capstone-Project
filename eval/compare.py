@@ -43,15 +43,18 @@ def default_specs(real: bool = False, cloud: str = "anthropic") -> list[ModelSpe
             ModelSpec("Gemma 4 (tool-trained)", "mock", "specialized", training="tool-trained"),
             ModelSpec("Frontier (untrained)", "mock", "frontier", training="untrained"),
         ]
-    cloud_spec = (
-        ModelSpec("Claude (untrained)", "anthropic",
-                  os.environ.get("ANTHROPIC_MODEL", "claude-sonnet-4-5"),
-                  training="untrained")
-        if cloud == "anthropic" else
-        ModelSpec("GPT (untrained)", "openai",
-                  os.environ.get("OPENAI_MODEL", "gpt-4o"),
-                  training="untrained")
-    )
+    if cloud == "anthropic":
+        cloud_spec = ModelSpec("Claude (untrained)", "anthropic",
+                               os.environ.get("ANTHROPIC_MODEL", "claude-sonnet-4-5"),
+                               training="untrained")
+    elif cloud == "foundry":
+        cloud_spec = ModelSpec("Foundry GPT (untrained)", "foundry",
+                               os.environ.get("AZURE_OPENAI_DEPLOYMENT", ""),
+                               training="untrained")
+    else:
+        cloud_spec = ModelSpec("GPT (untrained)", "openai",
+                               os.environ.get("OPENAI_MODEL", "gpt-4o"),
+                               training="untrained")
     # Baseline and tool-trained use the SAME base model on purpose: the only
     # thing that differs is the specialization. That isolates the effect of
     # training from the effect of the model.
@@ -104,7 +107,8 @@ def main() -> None:
     ap = argparse.ArgumentParser(description="Compare reasoning brains head-to-head")
     ap.add_argument("--real", action="store_true",
                     help="use real local + cloud models instead of mock brains")
-    ap.add_argument("--cloud", choices=["anthropic", "openai"], default="anthropic")
+    ap.add_argument("--cloud", choices=["anthropic", "openai", "foundry"],
+                    default="anthropic")
     ap.add_argument("--no-lab", action="store_true",
                     help="assume a lab is already running at :5000")
     args = ap.parse_args()

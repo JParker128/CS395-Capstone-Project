@@ -137,6 +137,59 @@ class OpenAILLM:
 
 
 # --------------------------------------------------------------------------- #
+#  Microsoft Foundry / Azure OpenAI
+# --------------------------------------------------------------------------- #
+class AzureOpenAILLM:
+    """Azure AI Foundry (Azure OpenAI) chat completions.
+
+    Different from the public OpenAI API: a per-resource endpoint, an `api-key`
+    header, an api-version query parameter, and the model is addressed by its
+    *deployment name* (what you named it in Foundry), not a model id.
+
+    Env vars (set these instead of OPENAI_*):
+      AZURE_OPENAI_ENDPOINT    e.g. https://my-resource.openai.azure.com
+                               (or the Foundry https://my-resource.services.ai.azure.com)
+      AZURE_OPENAI_API_KEY     the resource key
+      AZURE_OPENAI_DEPLOYMENT  your deployment name (e.g. the gpt-5.4-pro deployment)
+      AZURE_OPENAI_API_VERSION api version (default below)
+    """
+    def __init__(self, cfg: LLMConfig, label: str | None = None):
+        self.cfg = cfg
+        self.label = label or f"azure:{cfg.model}"
+        self.api_key = os.environ.get("AZURE_OPENAI_API_KEY", "")
+        self.endpoint = os.environ.get("AZURE_OPENAI_ENDPOINT", "").rstrip("/")
+        # Deployment name: prefer the explicit env var, else the spec's model.
+        self.deployment = os.environ.get("AZURE_OPENAI_DEPLOYMENT", cfg.model)
+        self.api_version = os.environ.get("AZURE_OPENAI_API_VERSION", "2024-10-21")
+
+    def complete(self, system: str, user: str) -> str:
+        if not self.api_key or not self.endpoint:
+            raise RuntimeError(
+                "Set AZURE_OPENAI_ENDPOINT, AZURE_OPENAI_API_KEY and "
+                "AZURE_OPENAI_DEPLOYMENT for Foundry.")
+        url = (f"{self.endpoint}/openai/deployments/{self.deployment}"
+               f"/chat/completions?api-version={self.api_version}")
+        body = {
+            "messages": [{"role": "system", "content": system},
+                         {"role": "user", "content": user}],
+            "temperature": self.cfg.temperature,
+            # Some newer (reasoning) deployments want max_completion_tokens; we
+            # send both and let the service ignore the one it doesn't use.
+            "max_tokens": self.cfg.max_tokens,
+            "max_completion_tokens": self.cfg.max_tokens,
+        }
+        r = requests.post(
+            url,
+            headers={"api-key": self.api_key, "content-type": "application/json"},
+            json=body, timeout=self.cfg.timeout_s)
+        r.raise_for_status()
+        return r.json()["choices"][0]["message"]["content"]
+
+    def complete_json(self, system: str, user: str) -> dict:
+        return _extract_json(self.complete(system, user))
+
+
+# --------------------------------------------------------------------------- #
 #  Mock — offline, deterministic, skill-profiled
 # --------------------------------------------------------------------------- #
 @dataclass
@@ -274,6 +327,8 @@ def make_llm(spec: ModelSpec, base_cfg: LLMConfig) -> LLM:
         return AnthropicLLM(cfg, label=spec.label)
     if spec.provider == "openai":
         return OpenAILLM(cfg, label=spec.label)
+    if spec.provider in ("azure", "foundry"):
+        return AzureOpenAILLM(cfg, label=spec.label)
     if spec.provider == "mock":
         profile = MOCK_PROFILES.get(spec.model, MockProfile())
         return MockLLM(profile, label=spec.label)
