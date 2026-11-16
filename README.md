@@ -1,195 +1,224 @@
-# Local AI-Powered Penetration Testing Agent
+# Local AI-Powered Penetration-Testing Agent
 
-A locally-hosted, Gemma-based multi-agent system that investigates a focused set
-of web/host vulnerability classes — **XSS, SQL injection, command injection, and
+A locally hosted, specialized AI agent that detects and investigates four common
+web-vulnerability classes — **XSS, SQL injection, command injection, and
 RFI/RCE** — by orchestrating standard penetration-testing tools and interpreting
-their output.
+their output. The project's central experiment: does **training an agent on the
+tools and techniques** improve what it finds, compared to a bigger model or no
+training at all?
 
-This repository is the engineering scaffold for the CS395 capstone. It implements:
-
-- A **coordinator agent** that plans a test, delegates to specialists, and decides
-  whether more testing is warranted.
-- **Vulnerability-specialist subagents** (recon, XSS, SQLi, command injection,
-  RFI/RCE), each with a narrow responsibility.
-- **Tool wrappers** that shell out to Nmap, SQLMap, Nikto, and Gobuster and
-  normalize their output into structured findings.
-- A **local LLM wrapper** (Ollama by default) so the same code runs against a
-  baseline model and a fine-tuned model for comparison.
-- A **controlled vulnerable lab app** and an **evaluation harness** with ground
-  truth and metrics (true/false positives, misses, classification accuracy,
-  steps, wall-clock time).
+> **CS395 Capstone.** Built around published work (PentestGPT, PentAGI) and
+> standard methodology (NIST SP 800-115, OWASP WSTG).
 
 ## ⚠️ Authorized use only
 
-Everything here is built for a controlled lab. The bundled target binds to
-`127.0.0.1`. Point the agent **only** at systems you own or have written
-authorization to test. Detection probes are benign; command-injection and
-RFI/RCE checks confirm execution with a harmless canary marker rather than a
-destructive payload.
+Everything here targets a **controlled lab that binds to `127.0.0.1`**. The
+coordinator refuses any non-loopback host. Detection is **benign by design** —
+it proves a vulnerability with a harmless marker or a computed value, never a
+destructive payload. Point the agent only at systems you own or are explicitly
+authorized to test.
 
-## Layout
+---
 
-```
-pentest-agent/
-  config.py              # central configuration
-  run.py                 # CLI entrypoint: run the agent against a target
-  demo/
-    tui.py               # terminal dashboard (3-way comparison, stdlib only)
-    ui.py                # tiny ANSI table/colour helpers
-  agent/
-    llm.py               # pluggable brains: local Gemma 4, Anthropic, OpenAI, mock
-    coordinator.py       # orchestrating agent
-    schema.py            # Finding / Evidence dataclasses
-    subagents/
-      base.py
-      recon.py
-      xss.py
-      sqli.py
-      cmdi.py
-      rfi_rce.py
-    tools/
-      runner.py          # safe subprocess wrapper
-      nmap.py  sqlmap.py  nikto.py  gobuster.py
-  lab/
-    vulnerable_app/      # intentionally vulnerable Flask app (localhost only)
-  eval/
-    ground_truth.py      # expected findings for the lab
-    harness.py           # runs the agent, scores against ground truth
-    metrics.py           # precision / recall / accuracy helpers
-```
+## Key ideas
+
+- **Reasoning vs. evidence.** The model *reasons* (which endpoints to probe,
+  when to escalate); the tools and probes provide the *evidence*. A plausible
+  explanation is never treated as a confirmed finding.
+- **Specialization, not just model size.** A `Specialization` profile controls
+  the system prompt and which detection techniques each subagent may run:
+  - `untrained` — naive textbook checks only.
+  - `tool-trained` — adds the techniques that need method (stored XSS, blind
+    SQLi, parameter discovery) **and validates** basic signals to avoid false
+    positives.
+- **Decoupled from weights.** Specialization is delivered as agent knowledge +
+  prompt, so the comparison runs **without a fine-tuned model**. The forward
+  path (future work) is to replace the hand-authored `tool-trained` profile with
+  a genuinely fine-tuned Gemma 4 — the agent code doesn't change.
+
+---
 
 ## Quick start
 
 ```bash
-python -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
+python -m venv .venv
+# Windows:  .\.venv\Scripts\Activate.ps1
+# macOS/Linux:  source .venv/bin/activate
+pip install flask requests
 
-# 1. start a local model (example: Ollama)
-ollama pull gemma3        # or your fine-tuned tag, e.g. gemma3-pentest
-ollama serve
-
-# 2. start the controlled lab target in another shell
-python -m lab.vulnerable_app.app        # serves http://127.0.0.1:5000
-
-# 3. run the agent against the lab
-python run.py --target http://127.0.0.1:5000 --model gemma3
-
-# 4. score a full run against ground truth
-python -m eval.harness --model gemma3 --compare-baseline
+# zero-setup demo — simulated reasoning, no models or keys needed
+python -m demo.tui
 ```
 
-## Three-way comparison + dashboard
+That starts the lab internally, runs all three contenders against it, and prints
+a colorized scorecard plus a per-vulnerability detection matrix. Standard library
+only — no `rich` dependency.
 
-Two things are pluggable and get compared head to head:
+## Commands
 
-- the **brain** (`agent/llm.py`) — local Gemma 4, or a frontier cloud model;
-- the **training** (`agent/specialization.py`) — `untrained` vs `tool-trained`.
+| Command | What it does |
+|---|---|
+| `python -m demo.tui` | Three-way comparison dashboard (live run + scorecard + matrix) |
+| `python -m demo.forensics --contrast` | Per-finding evidence dossier: request → response → proof |
+| `python -m demo.insights` | System-level trade-offs of each approach |
+| `python -m eval.compare` | Plain comparison table (for the report) |
+| `python -m eval.smoke_test` | Quick correctness check against ground truth |
+| `python run.py --target http://127.0.0.1:5000` | Run the agent against a target yourself |
+| `python -m lab.vulnerable_app.app` | Start the controlled lab on `:5000` |
+
+Add `--real` to `demo.tui` / `eval.compare` to use real models instead of the
+simulated reasoning layer (see **Models** below).
+
+---
+
+## The three-way comparison
+
+Two things are pluggable and compared head to head: the **brain** (which model)
+and the **training** (what techniques it knows).
 
 | Contender | Brain | Training |
 |-----------|-------|----------|
 | Gemma 4 (untrained) | local Gemma 4 | basic checks only |
 | Gemma 4 (tool-trained) | **same** local Gemma 4 | the four classes + their tools/techniques |
-| Frontier (untrained) | anthropic / openai | basic checks only |
+| Frontier (untrained) | cloud (Anthropic / OpenAI / Foundry) | basic checks only |
 
-The cloud contender is **untrained** on purpose: it tests whether raw model
-capability can substitute for explicit tool-training. Because detection
-techniques are gated by the specialization (not the model), a larger brain with
-no training still can't run a technique it was never given — so this row shows
-how much the *agent design* matters versus model size. Flip its `training` to
-`"tool-trained"` in `eval/compare.py: default_specs` if you want the other view.
+The two Gemma contenders use the **same base model** on purpose — the only
+difference is training — which isolates the effect of specialization from the
+effect of the model. The cloud contender is untrained to test whether raw
+capability can substitute for training (it can't: it can't run a technique it
+was never given).
 
-### What "training" means here (and the path to fine-tuning)
+### Detection techniques
 
-The baseline and tool-trained contenders use the **same base model** on purpose —
-the only thing that differs is the specialization, so the comparison isolates the
-effect of *training on the tools* from the effect of the *model*.
-
-A specialization (`agent/specialization.py`) currently controls two things: the
-system prompt the model reasons with, and which **detection techniques** each
-subagent is allowed to run. The `untrained` profile knows only textbook checks
-(immediate reflection, error-based SQLi). The `tool-trained` profile adds the
-techniques that need method: **blind/boolean SQLi**, **stored (second-order) XSS**,
-and **parameter discovery**. On the harder lab endpoints, only the tool-trained
-agent catches the vuln — so recall roughly doubles.
-
-This is deliberately decoupled from model weights so the experiment runs **without
-a fine-tuned model** (which may be out of scope this term). The forward path, left
-open for future work: replace the hand-authored `tool-trained` profile with a
-genuinely fine-tuned Gemma 4 that has *learned* these techniques from the data in
-`train/`. The agent code doesn't change — only where the knowledge comes from.
-
-### Terminal dashboard (the thing to show off)
-
-```bash
-# zero-setup: runs with SIMULATED brains so you can see the whole UI immediately
-python -m demo.tui
-
-# the real benchmark once models are set up:
-ollama serve
-export ANTHROPIC_API_KEY=sk-...        # or OPENAI_API_KEY
-python -m demo.tui --real --cloud anthropic
-```
-
-It starts the lab, runs all three brains against it live, and prints a
-colourised scorecard plus a per-vulnerability detection matrix. Standard library
-only — no `rich` dependency.
-
-### Plain table (for the report)
-
-```bash
-python -m eval.compare            # simulated
-python -m eval.compare --real --cloud anthropic
-```
-
-### Forensics — evidence trail for a vulnerable object
-
-```bash
-python -m demo.forensics            # per-finding dossier: request → response → proof
-python -m demo.forensics --contrast # also show a safe endpoint correctly cleared
-```
-
-### System-level insights — what each approach means to run
-
-```bash
-python -m demo.insights             # privacy, cost, offline, latency, detection ceiling
-```
+| Class | Basic (untrained) | Advanced (tool-trained) |
+|---|---|---|
+| XSS | reflected marker | stored / second-order; **content-type validation** |
+| SQL injection | error-based | blind/boolean differential; **error-trigger validation** |
+| Command injection | echo canary (reflection-prone) | **computed** canary (reflection- & sanitizer-proof) |
+| RFI / RCE | inclusion oracle | — |
+| Attack surface | documented params | parameter discovery (fuzzing) |
 
 ### Precision / false-positive testing
 
-The lab includes safe-but-tempting controls — a quote-stripping sanitizer, a
-parameterized-SQL endpoint, and an escaped-stored endpoint — that try to trick
-the tool-based checks. Precision stays 1.00 across them. (Expanding this suite is
-what surfaced, and fixed, the command-injection false positive described in
-`agent/subagents/cmdi.py`.)
+The lab includes safe-but-tempting controls designed to trick each naive check —
+a `text/plain` reflector, a page that merely mentions "SQL syntax", and a
+quote-stripping sanitizer. The **untrained** agent takes the bait (false
+positives); the **tool-trained** agent validates and clears all of them.
+Expanding this suite is what surfaced, and fixed, a real command-injection false
+positive (see `agent/subagents/cmdi.py`).
 
-### Environment variables for real runs
+### Preliminary results
+
+Scored against the controlled lab (7 planted vulnerabilities + safe controls),
+using the **simulated reasoning layer**:
+
+| Contender | Found | False+ | Precision | Recall | F1 |
+|---|---|---|---|---|---|
+| Gemma 4 · untrained | 4 / 7 | 3 | 0.57 | 0.57 | 0.57 |
+| Gemma 4 · tool-trained | 7 / 7 | 0 | 1.00 | 1.00 | 1.00 |
+| Frontier · untrained | 4 / 7 | 3 | 0.57 | 0.57 | 0.57 |
+
+> These numbers use simulated reasoning so the pipeline runs with zero setup.
+> They are **not** claims about any real model — run `--real` for actual
+> measurements. Takeaway: **training drives both detection and precision; model
+> size drives neither.**
+
+---
+
+## Models
+
+### Local (Gemma 4 via Ollama)
+
+```bash
+ollama pull gemma4        # or the current Gemma tag; the project is tag-agnostic
+python -m demo.tui --real
+```
+
+### Cloud (reasoning only; probes stay local)
+
+```bash
+# Anthropic
+export ANTHROPIC_API_KEY=...
+python -m demo.tui --real --cloud anthropic
+
+# OpenAI
+export OPENAI_API_KEY=...
+python -m demo.tui --real --cloud openai
+
+# Microsoft Foundry / Azure OpenAI
+export AZURE_OPENAI_ENDPOINT=https://<resource>.openai.azure.com
+export AZURE_OPENAI_API_KEY=...
+export AZURE_OPENAI_DEPLOYMENT=<your-deployment-name>
+python -m demo.tui --real --cloud foundry
+```
+
+Cloud providers are called over plain HTTPS with `requests` (no vendor SDKs).
+Note the cloud path sends target endpoint/response context off-box; the local
+path keeps the whole engagement on-device.
+
+### Environment variables
 
 ```
-BASELINE_MODEL     local Ollama tag for both Gemma contenders  (default: gemma4)
-TUNED_MODEL        tag for the tool-trained slot; defaults to BASELINE_MODEL so
-                   both Gemma rows use the same weights and only the training
-                   differs. Point it at a fine-tuned tag if/when you make one.
-ANTHROPIC_API_KEY  required for --cloud anthropic
-ANTHROPIC_MODEL    cloud model id                              (default: claude-sonnet-4-5)
-OPENAI_API_KEY     required for --cloud openai
-OPENAI_MODEL       cloud model id                              (default: gpt-4o)
-
-# Microsoft Foundry / Azure OpenAI  (--cloud foundry)
-AZURE_OPENAI_ENDPOINT     e.g. https://<resource>.openai.azure.com
-AZURE_OPENAI_API_KEY      the resource key
-AZURE_OPENAI_DEPLOYMENT   your deployment name (e.g. the gpt-5.4-pro deployment)
-AZURE_OPENAI_API_VERSION  api version (default: 2024-10-21)
+BASELINE_MODEL           local Ollama tag for both Gemma contenders  (default: gemma4)
+TUNED_MODEL              tag for the tool-trained slot; defaults to BASELINE_MODEL
+ANTHROPIC_API_KEY        required for --cloud anthropic
+ANTHROPIC_MODEL          cloud model id                              (default: claude-sonnet-4-5)
+OPENAI_API_KEY           required for --cloud openai
+OPENAI_MODEL             cloud model id                              (default: gpt-4o)
+AZURE_OPENAI_ENDPOINT    Foundry resource endpoint
+AZURE_OPENAI_API_KEY     Foundry resource key
+AZURE_OPENAI_DEPLOYMENT  Foundry deployment name
+AZURE_OPENAI_API_VERSION Foundry api version                         (default: 2024-10-21)
 ```
 
-> The cloud model only does the agent's *reasoning* (which endpoints to probe,
-> whether to escalate). The probes themselves are the same benign, local-lab
-> checks. Note that using a cloud model sends the target's endpoint/response
-> context off your machine — the local Gemma 4 path keeps everything on-box,
-> which is one of the trade-offs worth discussing in your write-up.
+---
 
-### Simulated mode
+## Training pipeline (future work)
 
-With no models configured, `demo.tui` and `eval.compare` use deterministic
-*simulated* brains (`agent/llm.py: MOCK_PROFILES`) purely so the UI runs with
-zero setup. They are clearly labelled SIMULATED and are not claims about any
-real model — swap in `--real` for actual measurements.
+Each run can be turned into fine-tuning data; the hooks are in place to replace
+the hand-authored `tool-trained` profile with a real fine-tuned model.
+
+```bash
+python run.py --target http://127.0.0.1:5000          # produce run transcripts
+python -m train.collect --runs runs --require-ground-truth --split
+python -m train.finetune --data data/train.jsonl --base google/gemma-4-2b-it
+# then merge → GGUF → ollama create   (see train/export_to_ollama.md)
+```
+
+`train/collect.py` keeps only examples for the four target classes whose recorded
+verdict matches ground truth, so the model learns from verified outcomes.
+
+---
+
+## Repository layout
+
+```
+pentest-agent/
+  run.py                    CLI: run the agent against a target
+  config.py                 central configuration (models, tools, safety)
+  agent/
+    llm.py                  pluggable brains: local Gemma, Anthropic, OpenAI, Foundry, mock
+    specialization.py       untrained vs tool-trained profiles (technique gating)
+    coordinator.py          orchestrator: authorization, recon, dispatch, adjudication
+    schema.py               Finding / Evidence / Target types
+    subagents/              recon, xss, sqli, cmdi, rfi_rce
+    tools/                  wrappers for nmap, sqlmap, nikto, gobuster + HTTP probes
+  lab/vulnerable_app/       controlled vulnerable Flask app (localhost only)
+  eval/
+    ground_truth.py         expected findings + safe controls
+    harness.py / compare.py scoring and the three-way comparison
+    metrics.py              precision / recall / F1 / efficiency
+  demo/
+    tui.py / ui.py          terminal dashboard (stdlib only)
+    forensics.py            per-finding evidence dossiers
+    insights.py             system-level trade-off matrix
+  train/                    run-data collection + LoRA fine-tune scaffold
+```
+
+## Dependencies
+
+Runtime: `flask`, `requests`. The fine-tuning scaffold additionally needs
+`transformers`, `peft`, `trl`, `datasets`, `accelerate`, `bitsandbytes`
+(install separately; kept out of the base requirements so the agent stays light).
+The external scanners (Nmap, SQLMap, Nikto, Gobuster) are optional — the agent
+uses them when present and falls back to its own probes otherwise.
