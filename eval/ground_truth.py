@@ -25,6 +25,11 @@ GROUND_TRUTH = [
     (VulnClass.SQLI,    "/report", "id",   True),     # blind / boolean (no error)
     (VulnClass.XSS,     "/guestbook", "comment", True),  # stored / second-order
     (VulnClass.XSS,     "/greet",  "user", True),     # reflected on undocumented param
+    # --- safe-but-tempting controls: precision / false-positive tests ---
+    (VulnClass.SQLI,    "/orders", "id",   False),    # parameterized SQL (safe)
+    (VulnClass.XSS,     "/notes",  "comment", False), # escaped stored content (safe)
+    (VulnClass.CMDI,    "/sanitize", "q",   False),   # quote-stripping reflector (safe)
+    (VulnClass.XSS,     "/sanitize", "q",   False),   # strips angle brackets (safe)
 ]
 
 

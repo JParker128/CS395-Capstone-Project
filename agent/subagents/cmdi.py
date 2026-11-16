@@ -1,16 +1,27 @@
 """Command injection subagent.
 
-Detection method: a **benign canary**. We append a harmless command whose only
-effect is to echo a unique, pre-agreed token (from config.safety.canary). If the
-token appears in the response, user input is reaching a command interpreter —
-proven without running anything destructive. No file writes, no network calls,
-no persistence.
+Detection method: a **benign arithmetic canary**. We append a harmless command
+that makes the shell *compute* a distinctive number (31337 * 3 = 94011) and echo
+it. If that computed value appears in the response, the input reached a command
+interpreter and it executed — proven without running anything destructive.
+
+Why compute, not echo a literal marker? Earlier the agent echoed a fixed marker
+split by quotes to tell execution from reflection. Expanding the test suite
+found a false positive: an endpoint that *sanitizes* input by stripping quotes
+reflected the marker back clean, exactly as if it had executed. A computed
+result can't be faked by reflection — the number 94011 is nowhere in the
+payload, so it only appears if the shell actually did the multiplication. This
+is immune to reflection AND to input-stripping sanitizers.
 """
 from __future__ import annotations
 
 from agent.schema import Finding, Target, VulnClass, Confidence, Evidence
 from agent.subagents.base import SubAgent
 from agent.tools import http
+
+# The shell must *compute* this; it never appears literally in a payload.
+_A, _B = 31337, 3
+EXPECT = str(_A * _B)   # "94011"
 
 
 class CmdInjectionAgent(SubAgent):
@@ -19,50 +30,43 @@ class CmdInjectionAgent(SubAgent):
 
     def run(self, target: Target) -> list[Finding]:
         findings: list[Finding] = []
-        canary = self.cfg.safety.canary
-        # To tell *execution* apart from mere *reflection*, we split the canary
-        # with a shell metacharacter the shell removes but a reflecting endpoint
-        # keeps verbatim. Only the executed echo yields the clean canary.
-        #
-        # POSIX shells (sh/bash) collapse an empty-quote pair ''.
-        # Windows cmd.exe keeps '' but removes a caret ^ (its escape char).
-        # We send both styles so the oracle works whatever shell the target uses
-        # (subprocess shell=True is /bin/sh on POSIX, cmd.exe on Windows).
-        posix_split = canary[:6] + "''" + canary[6:]
-        win_split = canary[:9] + "^" + canary[9:]
+        # POSIX arithmetic expansion $((a*b)) and Windows `set /a a*b` both make
+        # the shell compute EXPECT. We send separators for both shells.
+        posix = f"echo $(({_A}*{_B}))"
+        win = f"set /a {_A}*{_B}"
         payloads = [
-            # POSIX: ; | & separators, plus backtick / $() substitution.
-            f"; echo {posix_split}",
-            f"| echo {posix_split}",
-            f"& echo {posix_split}",
-            f"`echo {posix_split}`",
-            f"$(echo {posix_split})",
-            # Windows cmd.exe: & and && chain commands; | pipes.
-            f"& echo {win_split}",
-            f"&& echo {win_split}",
-            f"| echo {win_split}",
+            f"; {posix}", f"| {posix}", f"& {posix}",
+            f"`{posix}`", f"$({posix})",
+            f"& {win}", f"&& {win}", f"| {win}",
         ]
         for ep in self._rank_endpoints(target):
             param = ep.get("param")
             if not param:
                 continue
-            hit = None
+            hit_payload, hit_excerpt = None, ""
             for p in payloads:
                 probe = http.send(ep["url"], param, p)
-                if canary in probe.text:
-                    hit = p
+                if EXPECT in probe.text:
+                    hit_payload = p
+                    hit_excerpt = http.window(probe.text, EXPECT)
                     break
+            confirmed = hit_payload is not None
             findings.append(Finding(
                 vuln_class=VulnClass.CMDI,
                 url=ep["url"],
                 parameter=param,
-                confidence=Confidence.CONFIRMED if hit else Confidence.CLEARED,
+                confidence=Confidence.CONFIRMED if confirmed else Confidence.CLEARED,
                 evidence=[Evidence(
-                    source="cmdi-canary",
-                    request=(hit or "no separator produced canary"),
-                    response_excerpt=("canary echoed -> command execution"
-                                      if hit else "canary not observed"),
+                    source="cmdi-arith-canary",
+                    request=f"{param}={hit_payload}" if confirmed
+                            else f"{param}=; echo $(({_A}*{_B}))  (+7 variants)",
+                    response_excerpt=(
+                        f"response contains computed {EXPECT}: …{hit_excerpt}… "
+                        f"— shell evaluated {_A}*{_B}, proving execution"
+                        if confirmed else
+                        f"computed value {EXPECT} never appeared; input did not "
+                        f"reach a shell (reflection/sanitizing does not compute)"),
                 )],
-                recommendation="Avoid shell invocation; use argument arrays / allowlists.",
+                recommendation="Avoid shell invocation; pass arguments as an array / allowlist.",
             ))
         return findings

@@ -23,6 +23,9 @@ SEED_PARAMS = {
     "/report": "id",       # blind/boolean SQLi (vulnerable, no error leak)
     "/guestbook": "comment",  # stored XSS (vulnerable, second-order)
     "/greet": "",          # reflected XSS on an UNDOCUMENTED param -> discover it
+    "/orders": "id",       # SAFE: parameterized SQL (precision test)
+    "/notes": "comment",   # SAFE: escaped stored content (precision test)
+    "/sanitize": "q",      # SAFE: quote-stripping reflector (cmdi FP trap)
 }
 
 # Common parameter names a trained agent fuzzes when an endpoint exposes no

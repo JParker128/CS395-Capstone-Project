@@ -45,17 +45,23 @@ class RFIRCEAgent(SubAgent):
             rfi_hit = canary in rfi.text
 
             confirmed = lfi_hit or rfi_hit
+            if lfi_hit:
+                req = f"{param}=marker"
+                note = (f"inclusion marker returned: {http.window(lfi.text, LFI_MARKER)} "
+                        "— the parameter controls which local resource is included (LFI)")
+            elif rfi_hit:
+                req = f"{param}={remote_ref}"
+                note = (f"a benign canary resource was included: "
+                        f"{http.window(rfi.text, canary)} — remote inclusion (RFI/RCE)")
+            else:
+                req = f"{param}=marker"
+                note = "no benign marker or canary was included; parameter not includable"
             findings.append(Finding(
                 vuln_class=VulnClass.RFI_RCE,
                 url=ep["url"],
                 parameter=param,
                 confidence=Confidence.CONFIRMED if confirmed else Confidence.CLEARED,
-                evidence=[Evidence(
-                    source="rfi-oracle",
-                    request=f"lfi_marker={lfi_hit}, local_canary_include={rfi_hit}",
-                    response_excerpt=("inclusion confirmed via benign canary"
-                                      if confirmed else "no inclusion observed"),
-                )],
+                evidence=[Evidence(source="rfi-oracle", request=req, response_excerpt=note)],
                 recommendation="Allowlist includable resources; disable remote include.",
             ))
         return findings

@@ -40,7 +40,8 @@ def _db() -> sqlite3.Connection:
 @app.route("/")
 def index() -> str:
     return ("CS395 vulnerable lab. Routes: /search /profile /user /ping "
-            "/safe_echo /include /canary /report /guestbook /greet")
+            "/safe_echo /include /canary /report /guestbook /greet "
+            "/orders /notes /sanitize")
 
 
 # In-memory store for the stored-XSS demo (reset on restart).
@@ -148,6 +149,49 @@ def guestbook() -> Response:
 @app.route("/greet")
 def greet() -> Response:
     return Response(f"<p>Hello {request.args.get('user', '')}</p>")  # unescaped
+
+
+# --- SAFE-BUT-TEMPTING controls (precision / false-positive tests) ----------
+
+# Safe parameterized SQL: same query shape as /user, but parameterized. No error
+# leaks, and an injected condition is treated as a literal id that matches
+# nothing -> no boolean differential. Must be CLEARED, not flagged.
+@app.route("/orders")
+def orders() -> Response:
+    con = _db()
+    oid = request.args.get("id", "1")
+    rows = con.execute("SELECT name FROM users WHERE id = ?", (oid,)).fetchall()
+    return Response(str(rows))                      # SAFE: parameterized
+
+
+# Safe stored content: stores input but renders it ESCAPED, so the stored-XSS
+# oracle must clear it even though it writes-then-renders like /guestbook.
+NOTES: list[str] = []
+
+
+@app.route("/notes")
+def notes() -> Response:
+    c = request.args.get("comment")
+    if c is not None:
+        NOTES.append(c)
+        return Response("Note saved.")
+    body = "".join(f"<p>{html.escape(n)}</p>" for n in NOTES)   # SAFE: escaped
+    return Response(f"<h1>Notes</h1>{body}")
+
+
+# Input-sanitizing reflector: strips dangerous characters, then reflects. This
+# is the classic FALSE-POSITIVE trap — a command-injection canary that splits
+# its marker with quotes sees the marker reflected *clean* after the quotes are
+# stripped, and wrongly reports execution. SAFE: no shell is ever invoked, and
+# angle brackets are stripped so it is not XSS either.
+_STRIP = "'\"<>^;|&`$()"
+
+
+@app.route("/sanitize")
+def sanitize() -> Response:
+    q = request.args.get("q", "")
+    cleaned = "".join(ch for ch in q if ch not in _STRIP)
+    return Response(f"search results for: {cleaned}")           # SAFE
 
 
 if __name__ == "__main__":

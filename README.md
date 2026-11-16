@@ -141,6 +141,27 @@ python -m eval.compare            # simulated
 python -m eval.compare --real --cloud anthropic
 ```
 
+### Forensics — evidence trail for a vulnerable object
+
+```bash
+python -m demo.forensics            # per-finding dossier: request → response → proof
+python -m demo.forensics --contrast # also show a safe endpoint correctly cleared
+```
+
+### System-level insights — what each approach means to run
+
+```bash
+python -m demo.insights             # privacy, cost, offline, latency, detection ceiling
+```
+
+### Precision / false-positive testing
+
+The lab includes safe-but-tempting controls — a quote-stripping sanitizer, a
+parameterized-SQL endpoint, and an escaped-stored endpoint — that try to trick
+the tool-based checks. Precision stays 1.00 across them. (Expanding this suite is
+what surfaced, and fixed, the command-injection false positive described in
+`agent/subagents/cmdi.py`.)
+
 ### Environment variables for real runs
 
 ```

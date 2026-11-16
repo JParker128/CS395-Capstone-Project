@@ -18,6 +18,16 @@ class Probe:
     url: str
 
 
+def window(text: str, needle: str, pad: int = 50) -> str:
+    """Return a readable slice of `text` around the first `needle`, for evidence."""
+    i = text.find(needle)
+    if i == -1:
+        return (text[:pad * 2] + "…") if len(text) > pad * 2 else text
+    start, end = max(0, i - pad), min(len(text), i + len(needle) + pad)
+    snip = text[start:end].replace("\n", " ").strip()
+    return ("…" if start > 0 else "") + snip + ("…" if end < len(text) else "")
+
+
 def send(url: str, param: str | None = None, value: str | None = None,
          method: str = "GET", timeout: int = 15) -> Probe:
     try:

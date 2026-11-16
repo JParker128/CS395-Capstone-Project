@@ -48,18 +48,21 @@ class SQLiAgent(SubAgent):
             # tool-trained agent runs it. A generalist sees no error and clears
             # the endpoint, missing blind injections entirely.
             boolean_based = False
+            t_len = f_len = 0
             if self.knows(TECH_SQLI_BOOLEAN):
                 t = http.send(ep["url"], param, TRUE_PROBE)
                 f = http.send(ep["url"], param, FALSE_PROBE)
+                t_len, f_len = len(t.text), len(f.text)
                 boolean_based = (t.status == 200 and f.status == 200
-                                 and len(t.text) != len(f.text))
+                                 and t_len != f_len)
 
             if not (error_based or boolean_based):
                 findings.append(Finding(
                     vuln_class=VulnClass.SQLI, url=ep["url"], parameter=param,
                     confidence=Confidence.CLEARED,
-                    evidence=[Evidence(source="sqli-oracle",
-                                       response_excerpt="no error/boolean signal")],
+                    evidence=[Evidence(source="sqli-oracle", request=f"{param}={ERROR_PROBE}",
+                                       response_excerpt="no DB error leaked and no "
+                                       "boolean differential; parameter not injectable")],
                 ))
                 continue
 
@@ -75,15 +78,24 @@ class SQLiAgent(SubAgent):
                     self.cfg.tools, full, param)
                 confirmed = confirmed or sqlmap_confirmed
 
+            if error_based:
+                ev_req = f"{param}={ERROR_PROBE}"
+                ev_note = (f"injected a single quote; database error leaked: "
+                           f"{http.window(err.text, 'rror')} — query is built by "
+                           "string concatenation (error-based SQLi)")
+            else:
+                ev_req = f"{param}={TRUE_PROBE!r} vs {FALSE_PROBE!r}"
+                ev_note = (f"no error leaked, but a TRUE condition and a FALSE "
+                           f"condition return different-length responses "
+                           f"({t_len} vs {f_len} bytes) — blind/boolean SQLi")
+            evidence = [Evidence(source="sqli-oracle", request=ev_req, response_excerpt=ev_note)]
+            if technique:
+                evidence.append(Evidence(source="sqlmap", response_excerpt=technique))
+
             findings.append(Finding(
                 vuln_class=VulnClass.SQLI, url=ep["url"], parameter=param,
                 confidence=Confidence.CONFIRMED if confirmed else Confidence.SUSPECTED,
-                evidence=[
-                    Evidence(source="sqli-oracle",
-                             response_excerpt=f"error_based={error_based} "
-                                              f"boolean_based={boolean_based}"),
-                    Evidence(source="sqlmap", response_excerpt=technique or "n/a"),
-                ],
+                evidence=evidence,
                 recommendation="Parameterized queries / prepared statements.",
             ))
         return findings

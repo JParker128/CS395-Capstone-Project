@@ -34,38 +34,47 @@ class XSSAgent(SubAgent):
             probe = http.send(ep["url"], param, MARKER)
             reflected_raw = MARKER in probe.text
             reflected_encoded = "cs395xss7q1&lt;e&gt;" in probe.text
+            request, excerpt = probe.url, http.window(probe.text, MARKER)
 
             if reflected_raw:
                 conf, source = Confidence.CONFIRMED, "xss-reflected"
-                note = "benign marker reflected without HTML-encoding"
-            elif self.knows(TECH_XSS_STORED) and self._stored_hit(ep["url"], param):
-                # Second-order: injected on write, surfaced unescaped on render.
-                conf, source = Confidence.CONFIRMED, "xss-stored"
-                note = "benign marker stored and rendered unencoded on a later view"
-            elif reflected_encoded:
-                conf, source = Confidence.CLEARED, "xss-reflected"
-                note = "marker reflected but HTML-encoded (output encoding present)"
+                note = (f"marker returned unencoded in the body: {excerpt} "
+                        "— the <> are intact, so injected script would execute")
             else:
-                conf, source = Confidence.CLEARED, "xss-reflected"
-                note = "marker not reflected"
+                stored = self.knows(TECH_XSS_STORED) and self._stored_hit(ep["url"], param)
+                if stored:
+                    conf, source = Confidence.CONFIRMED, "xss-stored"
+                    request, note = stored["request"], (
+                        f"marker stored, then rendered unencoded on {stored['view']}: "
+                        f"{stored['excerpt']} — second-order (stored) XSS")
+                elif reflected_encoded:
+                    conf, source = Confidence.CLEARED, "xss-reflected"
+                    note = (f"marker reflected but HTML-encoded ({excerpt}); "
+                            "output encoding neutralizes it")
+                else:
+                    conf, source = Confidence.CLEARED, "xss-reflected"
+                    note = "marker not present in the response; not reflected"
 
             findings.append(Finding(
                 vuln_class=VulnClass.XSS,
                 url=ep["url"],
                 parameter=param,
                 confidence=conf,
-                evidence=[Evidence(source=source,
-                                   request=f"{param}={MARKER}",
+                evidence=[Evidence(source=source, request=request,
                                    response_excerpt=note)],
                 recommendation="Context-aware output encoding; CSP as defense in depth.",
             ))
         return findings
 
-    def _stored_hit(self, url: str, param: str) -> bool:
+    def _stored_hit(self, url: str, param: str):
         """Write a marker, then fetch the same path with no query and look for it
-        rendered unescaped — the classic stored-XSS oracle."""
-        http.send(url, param, STORED_MARKER)
+        rendered unescaped — the classic stored-XSS oracle. Returns evidence
+        (request, view URL, response window) on a hit, else None."""
+        write = http.send(url, param, STORED_MARKER)
         parts = urlsplit(url)
         view = urlunsplit((parts.scheme, parts.netloc, parts.path, "", ""))
         rendered = http.send(view)
-        return STORED_MARKER in rendered.text
+        if STORED_MARKER in rendered.text:
+            return {"request": write.url, "view": view,
+                    "excerpt": http.window(rendered.text, STORED_MARKER)}
+        return None
