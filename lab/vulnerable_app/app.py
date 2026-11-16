@@ -41,7 +41,7 @@ def _db() -> sqlite3.Connection:
 def index() -> str:
     return ("CS395 vulnerable lab. Routes: /search /profile /user /ping "
             "/safe_echo /include /canary /report /guestbook /greet "
-            "/orders /notes /sanitize")
+            "/orders /notes /sanitize /kb /api/echo")
 
 
 # In-memory store for the stored-XSS demo (reset on restart).
@@ -192,6 +192,26 @@ def sanitize() -> Response:
     q = request.args.get("q", "")
     cleaned = "".join(ch for ch in q if ch not in _STRIP)
     return Response(f"search results for: {cleaned}")           # SAFE
+
+
+# Knowledge-base page that *mentions* SQL in static help text. A naive
+# error-string match sees "SQL syntax" for ANY input (including the single-quote
+# probe) and false-positives. The text is static, not injection-triggered. SAFE.
+@app.route("/kb")
+def kb() -> Response:
+    q = html.escape(request.args.get("q", ""))
+    return Response(
+        f"<h1>Help</h1><p>No articles for '{q}'.</p>"
+        "<p>Tip: a SQL syntax error usually means a missing quote. "
+        "This knowledge base does not run your query.</p>")          # SAFE
+
+
+# API endpoint that reflects input but serves it as text/plain. The raw marker
+# comes back, but text/plain is not an executable script context, so it is NOT
+# XSS. A naive reflection check ignores content-type and false-positives. SAFE.
+@app.route("/api/echo")
+def api_echo() -> Response:
+    return Response(request.args.get("q", ""), mimetype="text/plain")  # SAFE
 
 
 if __name__ == "__main__":

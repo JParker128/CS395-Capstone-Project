@@ -16,6 +16,7 @@ class Probe:
     status: int
     text: str
     url: str
+    content_type: str = ""
 
 
 def window(text: str, needle: str, pad: int = 50) -> str:
@@ -37,10 +38,12 @@ def send(url: str, param: str | None = None, value: str | None = None,
                 sep = "&" if "?" in url else "?"
                 full = f"{url}{sep}{urlencode({param: value})}"
             r = requests.get(full, timeout=timeout)
-            return Probe(r.status_code, r.text, full)
+            return Probe(r.status_code, r.text, full,
+                         r.headers.get("content-type", ""))
         else:
             r = requests.post(url, data={param: value} if param else None,
                               timeout=timeout)
-            return Probe(r.status_code, r.text, url)
+            return Probe(r.status_code, r.text, url,
+                         r.headers.get("content-type", ""))
     except requests.RequestException as e:
         return Probe(0, f"[request error: {e}]", url)

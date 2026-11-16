@@ -11,7 +11,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 from agent.schema import Finding, Target, VulnClass, Confidence, Evidence
 from agent.subagents.base import SubAgent
-from agent.specialization import TECH_XSS_STORED
+from agent.specialization import TECH_XSS_STORED, TECH_XSS_CONTEXT
 from agent.tools import http
 
 # Inert, unique marker. If this exact string (with angle brackets) comes back in
@@ -36,7 +36,16 @@ class XSSAgent(SubAgent):
             reflected_encoded = "cs395xss7q1&lt;e&gt;" in probe.text
             request, excerpt = probe.url, http.window(probe.text, MARKER)
 
-            if reflected_raw:
+            # Context validation (advanced): a raw reflection is only XSS if it
+            # lands in an executable HTML context. A text/plain or JSON response
+            # renders the marker as inert text. The naive check skips this and
+            # false-positives on non-HTML reflectors.
+            non_html = "html" not in (probe.content_type or "text/html").lower()
+            if reflected_raw and self.knows(TECH_XSS_CONTEXT) and non_html:
+                conf, source = Confidence.CLEARED, "xss-context"
+                note = (f"marker reflected but response is {probe.content_type!r}, "
+                        "not HTML — not an executable script context")
+            elif reflected_raw:
                 conf, source = Confidence.CONFIRMED, "xss-reflected"
                 note = (f"marker returned unencoded in the body: {excerpt} "
                         "— the <> are intact, so injected script would execute")

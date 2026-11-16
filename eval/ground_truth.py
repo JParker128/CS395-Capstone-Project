@@ -30,6 +30,9 @@ GROUND_TRUTH = [
     (VulnClass.XSS,     "/notes",  "comment", False), # escaped stored content (safe)
     (VulnClass.CMDI,    "/sanitize", "q",   False),   # quote-stripping reflector (safe)
     (VulnClass.XSS,     "/sanitize", "q",   False),   # strips angle brackets (safe)
+    # --- hard traps: a NAIVE (untrained) check false-positives; validation clears ---
+    (VulnClass.SQLI,    "/kb",     "q",     False),   # page mentions "SQL syntax" (safe)
+    (VulnClass.XSS,     "/api/echo", "q",   False),   # reflects as text/plain (safe)
 ]
 
 

@@ -272,8 +272,9 @@ class MockLLM:
 # Hints that map an endpoint to the class it is most relevant to. Used only by
 # the mock to simulate class-aware ranking.
 _CLASS_HINTS = {
-    "xss": ("/search", "/profile", "/guestbook", "/greet", "/notes", "/sanitize"),
-    "sqli": ("/user", "/report", "/orders"),
+    "xss": ("/search", "/profile", "/guestbook", "/greet", "/notes",
+            "/sanitize", "/api/echo"),
+    "sqli": ("/user", "/report", "/orders", "/kb"),
     "cmdi": ("/ping", "/safe_echo", "/sanitize"),
     "rfi_rce": ("/include",),
 }

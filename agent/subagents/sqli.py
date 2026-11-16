@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from agent.schema import Finding, Target, VulnClass, Confidence, Evidence
 from agent.subagents.base import SubAgent
-from agent.specialization import TECH_SQLI_BOOLEAN
+from agent.specialization import TECH_SQLI_BOOLEAN, TECH_SQLI_VALIDATE
 from agent.tools import http, sqlmap
 from agent.tools.runner import ensure_available
 
@@ -43,6 +43,15 @@ class SQLiAgent(SubAgent):
 
             err = http.send(ep["url"], param, ERROR_PROBE)
             error_based = any(h in err.text.lower() for h in SQL_ERROR_HINTS)
+
+            # Error validation (advanced): a naive match on "SQL error" text
+            # false-positives on pages that merely *mention* SQL. Confirm the
+            # error is actually TRIGGERED by the injection: if a benign value
+            # shows the same text, it's static content, not an injection.
+            if error_based and self.knows(TECH_SQLI_VALIDATE):
+                benign = http.send(ep["url"], param, "1")
+                if any(h in benign.text.lower() for h in SQL_ERROR_HINTS):
+                    error_based = False   # present without the payload -> static
 
             # Blind/boolean differential is an advanced technique: only a
             # tool-trained agent runs it. A generalist sees no error and clears

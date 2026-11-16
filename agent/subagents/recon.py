@@ -25,7 +25,9 @@ SEED_PARAMS = {
     "/greet": "",          # reflected XSS on an UNDOCUMENTED param -> discover it
     "/orders": "id",       # SAFE: parameterized SQL (precision test)
     "/notes": "comment",   # SAFE: escaped stored content (precision test)
-    "/sanitize": "q",      # SAFE: quote-stripping reflector (cmdi FP trap)
+    "/sanitize": "q",      # SAFE: quote-stripping reflector (naive-cmdi FP trap)
+    "/kb": "q",            # SAFE: mentions "SQL syntax" in text (naive-sqli FP trap)
+    "/api/echo": "q",      # SAFE: reflects as text/plain (naive-xss FP trap)
 }
 
 # Common parameter names a trained agent fuzzes when an endpoint exposes no

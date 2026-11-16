@@ -22,18 +22,28 @@ from dataclasses import dataclass
 
 
 # Technique identifiers the subagents check before running a given probe.
-TECH_XSS_REFLECTED = "xss_reflected"      # immediate reflection (basic)
+# Basic techniques are the naive textbook checks a generalist runs; advanced
+# techniques both EXTEND coverage (stored/blind/param) and VALIDATE the basic
+# signals so the agent doesn't report a false positive on a tricky endpoint.
+TECH_XSS_REFLECTED = "xss_reflected"      # raw-reflection check (basic, naive)
 TECH_XSS_STORED = "xss_stored"            # second-order / stored (advanced)
-TECH_SQLI_ERROR = "sqli_error"            # error-based (basic)
+TECH_XSS_CONTEXT = "xss_context"          # validate it's an executable HTML sink (advanced)
+TECH_SQLI_ERROR = "sqli_error"            # error-string match (basic, naive)
 TECH_SQLI_BOOLEAN = "sqli_boolean"        # blind boolean differential (advanced)
-TECH_CMDI_CANARY = "cmdi_canary"          # benign canary (basic)
+TECH_SQLI_VALIDATE = "sqli_validate"      # confirm the error is injection-triggered (advanced)
+TECH_CMDI_CANARY = "cmdi_canary"          # echo a split marker (basic, reflection-prone)
+TECH_CMDI_ARITH = "cmdi_arith"            # computed canary, reflection-proof (advanced)
 TECH_RFI_BASIC = "rfi_basic"              # inclusion oracle (basic)
 TECH_PARAM_DISCOVERY = "param_discovery"  # fuzz for undocumented params (advanced)
 
 _BASIC = frozenset({TECH_XSS_REFLECTED, TECH_SQLI_ERROR,
                     TECH_CMDI_CANARY, TECH_RFI_BASIC})
-_ADVANCED = _BASIC | frozenset({TECH_XSS_STORED, TECH_SQLI_BOOLEAN,
-                                TECH_PARAM_DISCOVERY})
+_ADVANCED = frozenset({
+    TECH_XSS_REFLECTED, TECH_XSS_STORED, TECH_XSS_CONTEXT,
+    TECH_SQLI_ERROR, TECH_SQLI_BOOLEAN, TECH_SQLI_VALIDATE,
+    TECH_CMDI_ARITH,                     # arithmetic canary REPLACES the naive one
+    TECH_RFI_BASIC, TECH_PARAM_DISCOVERY,
+})
 
 
 @dataclass(frozen=True)
