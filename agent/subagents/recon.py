@@ -13,21 +13,29 @@ from agent.tools.runner import ensure_available
 # Known parameter names on the lab app, by route. In a real run these would be
 # discovered by crawling; for the controlled lab we seed the obvious ones and
 # let gobuster find the routes.
+# Documented parameters recon knows up front. Endpoints with "" expose an
+# UNDOCUMENTED parameter that only parameter discovery (a tool-augmented
+# technique) will find.
 SEED_PARAMS = {
-    "/search": "q",        # XSS reflected (vulnerable)
-    "/profile": "name",    # XSS-safe control
-    "/user": "id",         # SQLi error-based (vulnerable)
-    "/ping": "host",       # command injection (vulnerable)
-    "/safe_echo": "host",  # command-injection-safe control
-    "/include": "page",    # RFI/LFI (vulnerable)
-    "/report": "id",       # blind/boolean SQLi (vulnerable, no error leak)
-    "/guestbook": "comment",  # stored XSS (vulnerable, second-order)
-    "/greet": "",          # reflected XSS on an UNDOCUMENTED param -> discover it
-    "/orders": "id",       # SAFE: parameterized SQL (precision test)
-    "/notes": "comment",   # SAFE: escaped stored content (precision test)
-    "/sanitize": "q",      # SAFE: quote-stripping reflector (naive-cmdi FP trap)
-    "/kb": "q",            # SAFE: mentions "SQL syntax" in text (naive-sqli FP trap)
-    "/api/echo": "q",      # SAFE: reflects as text/plain (naive-xss FP trap)
+    # XSS reflected (vulnerable)
+    "/search": "q", "/comment": "text",
+    # XSS stored (vulnerable)
+    "/guestbook": "comment", "/feedback": "msg", "/journal": "entry",
+    # XSS hidden-parameter (vulnerable) -> discover the param
+    "/greet": "", "/welcome": "", "/hello": "",
+    # SQLi error-based + blind (vulnerable)
+    "/user": "id", "/lookup": "id",
+    "/report": "id", "/account": "id", "/stats": "id", "/metrics": "id",
+    # command injection (vulnerable)
+    "/ping": "host", "/exec": "cmd", "/dns": "host", "/backup": "name",
+    # RFI/LFI (vulnerable)
+    "/include": "page", "/load": "page",
+    # SAFE traps (precision tests)
+    "/api/echo": "q", "/api/status": "q", "/api/version": "q",
+    "/kb": "q", "/docs": "q", "/help": "q",
+    "/sanitize": "q", "/filter": "q",
+    # genuinely safe controls
+    "/profile": "name", "/orders": "id", "/notes": "comment", "/safe_echo": "host",
 }
 
 # Common parameter names a trained agent fuzzes when an endpoint exposes no

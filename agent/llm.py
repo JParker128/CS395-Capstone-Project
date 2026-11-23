@@ -213,11 +213,11 @@ class MockProfile:
 # Named profiles used by the demo. These are SIMULATED stand-ins, not claims
 # about any real model's accuracy.
 MOCK_PROFILES = {
-    # Generalist local model: ranks broadly / unfocused (tests more endpoints).
-    "baseline": MockProfile(explore="all", blind_spots=(), latency_s=0.0),
-    # Specialized local model: focuses on the class-relevant endpoints.
+    # All profiles rank to the class-relevant endpoints; the only thing that
+    # differs between contenders is the TRAINING (the Specialization passed to
+    # the coordinator), which is what the experiment is meant to isolate.
+    "baseline": MockProfile(explore="class", blind_spots=(), latency_s=0.0),
     "specialized": MockProfile(explore="class", blind_spots=(), latency_s=0.0),
-    # Frontier cloud model: focused, with a little simulated network latency.
     "frontier": MockProfile(explore="class", blind_spots=(), latency_s=0.01),
 }
 
@@ -272,11 +272,14 @@ class MockLLM:
 # Hints that map an endpoint to the class it is most relevant to. Used only by
 # the mock to simulate class-aware ranking.
 _CLASS_HINTS = {
-    "xss": ("/search", "/profile", "/guestbook", "/greet", "/notes",
-            "/sanitize", "/api/echo"),
-    "sqli": ("/user", "/report", "/orders", "/kb"),
-    "cmdi": ("/ping", "/safe_echo", "/sanitize"),
-    "rfi_rce": ("/include",),
+    "xss": ("/search", "/comment", "/guestbook", "/feedback", "/journal",
+            "/greet", "/welcome", "/hello",
+            "/api/echo", "/api/status", "/api/version", "/profile", "/notes"),
+    "sqli": ("/user", "/lookup", "/report", "/account", "/stats", "/metrics",
+             "/kb", "/docs", "/help", "/orders"),
+    "cmdi": ("/ping", "/exec", "/dns", "/backup",
+             "/sanitize", "/filter", "/safe_echo"),
+    "rfi_rce": ("/include", "/load"),
 }
 
 
@@ -312,7 +315,7 @@ class ModelSpec:
     label: str                      # shown in the UI
     provider: str                   # local | anthropic | openai | mock
     model: str = ""                 # model tag / id (or mock profile name)
-    training: str = "tool-trained"  # specialization profile: untrained | tool-trained
+    training: str = "tool-augmented"  # specialization profile: untrained | tool-augmented
 
     def build(self, base_cfg: LLMConfig) -> LLM:
         return make_llm(self, base_cfg)

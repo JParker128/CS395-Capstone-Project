@@ -28,12 +28,12 @@ authorized to test.
 - **Specialization, not just model size.** A `Specialization` profile controls
   the system prompt and which detection techniques each subagent may run:
   - `untrained` — naive textbook checks only.
-  - `tool-trained` — adds the techniques that need method (stored XSS, blind
+  - `tool-augmented` — adds the techniques that need method (stored XSS, blind
     SQLi, parameter discovery) **and validates** basic signals to avoid false
     positives.
 - **Decoupled from weights.** Specialization is delivered as agent knowledge +
   prompt, so the comparison runs **without a fine-tuned model**. The forward
-  path (future work) is to replace the hand-authored `tool-trained` profile with
+  path (future work) is to replace the hand-authored `tool-augmented` profile with
   a genuinely fine-tuned Gemma 4 — the agent code doesn't change.
 
 ---
@@ -79,7 +79,7 @@ and the **training** (what techniques it knows).
 | Contender | Brain | Training |
 |-----------|-------|----------|
 | Gemma 4 (untrained) | local Gemma 4 | basic checks only |
-| Gemma 4 (tool-trained) | **same** local Gemma 4 | the four classes + their tools/techniques |
+| Gemma 4 (tool-augmented) | **same** local Gemma 4 | the four classes + their tools/techniques |
 | Frontier (untrained) | cloud (Anthropic / OpenAI / Foundry) | basic checks only |
 
 The two Gemma contenders use the **same base model** on purpose — the only
@@ -90,7 +90,7 @@ was never given).
 
 ### Detection techniques
 
-| Class | Basic (untrained) | Advanced (tool-trained) |
+| Class | Basic (untrained) | Advanced (tool-augmented) |
 |---|---|---|
 | XSS | reflected marker | stored / second-order; **content-type validation** |
 | SQL injection | error-based | blind/boolean differential; **error-trigger validation** |
@@ -103,20 +103,20 @@ was never given).
 The lab includes safe-but-tempting controls designed to trick each naive check —
 a `text/plain` reflector, a page that merely mentions "SQL syntax", and a
 quote-stripping sanitizer. The **untrained** agent takes the bait (false
-positives); the **tool-trained** agent validates and clears all of them.
+positives); the **tool-augmented** agent validates and clears all of them.
 Expanding this suite is what surfaced, and fixed, a real command-injection false
 positive (see `agent/subagents/cmdi.py`).
 
 ### Preliminary results
 
-Scored against the controlled lab (7 planted vulnerabilities + safe controls),
+Scored against the controlled lab (20 planted vulnerabilities + safe controls),
 using the **simulated reasoning layer**:
 
 | Contender | Found | False+ | Precision | Recall | F1 |
 |---|---|---|---|---|---|
-| Gemma 4 · untrained | 4 / 7 | 3 | 0.57 | 0.57 | 0.57 |
-| Gemma 4 · tool-trained | 7 / 7 | 0 | 1.00 | 1.00 | 1.00 |
-| Frontier · untrained | 4 / 7 | 3 | 0.57 | 0.57 | 0.57 |
+| Gemma 4 · untrained | 10 / 20 | 8 | 0.56 | 0.50 | 0.53 |
+| Gemma 4 · tool-augmented | 20 / 20 | 0 | 1.00 | 1.00 | 1.00 |
+| Frontier · untrained | 10 / 20 | 8 | 0.56 | 0.50 | 0.53 |
 
 > These numbers use simulated reasoning so the pipeline runs with zero setup.
 > They are **not** claims about any real model — run `--real` for actual
@@ -160,7 +160,7 @@ path keeps the whole engagement on-device.
 
 ```
 BASELINE_MODEL           local Ollama tag for both Gemma contenders  (default: gemma4)
-TUNED_MODEL              tag for the tool-trained slot; defaults to BASELINE_MODEL
+TUNED_MODEL              tag for the tool-augmented slot; defaults to BASELINE_MODEL
 ANTHROPIC_API_KEY        required for --cloud anthropic
 ANTHROPIC_MODEL          cloud model id                              (default: claude-sonnet-4-5)
 OPENAI_API_KEY           required for --cloud openai
@@ -176,7 +176,7 @@ AZURE_OPENAI_API_VERSION Foundry api version                         (default: 2
 ## Training pipeline (future work)
 
 Each run can be turned into fine-tuning data; the hooks are in place to replace
-the hand-authored `tool-trained` profile with a real fine-tuned model.
+the hand-authored `tool-augmented` profile with a real fine-tuned model.
 
 ```bash
 python run.py --target http://127.0.0.1:5000          # produce run transcripts
@@ -198,7 +198,7 @@ pentest-agent/
   config.py                 central configuration (models, tools, safety)
   agent/
     llm.py                  pluggable brains: local Gemma, Anthropic, OpenAI, Foundry, mock
-    specialization.py       untrained vs tool-trained profiles (technique gating)
+    specialization.py       untrained vs tool-augmented profiles (technique gating)
     coordinator.py          orchestrator: authorization, recon, dispatch, adjudication
     schema.py               Finding / Evidence / Target types
     subagents/              recon, xss, sqli, cmdi, rfi_rce

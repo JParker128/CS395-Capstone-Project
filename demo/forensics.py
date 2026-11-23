@@ -82,8 +82,8 @@ def main() -> None:
         serve_lab_in_thread()
 
     cfg = load()
-    llm = ModelSpec("tool-trained", "mock", "specialized",
-                    training="tool-trained").build(cfg.llm)
+    llm = ModelSpec("tool-augmented", "mock", "specialized",
+                    training="tool-augmented").build(cfg.llm)
     report = Coordinator(cfg, llm=llm, spec=TOOL_TRAINED).assess("http://127.0.0.1:5000")
 
     findings = report["findings"]
@@ -94,7 +94,7 @@ def main() -> None:
 
     print()
     print(ui.banner("Forensic evidence — confirmed vulnerable objects",
-                    f"{len(confirmed)} objects · tool-trained agent · controlled lab"))
+                    f"{len(confirmed)} objects · tool-augmented agent · controlled lab"))
     print()
     for i, f in enumerate(confirmed, 1):
         print(dossier(f, i))

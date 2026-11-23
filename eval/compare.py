@@ -40,7 +40,7 @@ def default_specs(real: bool = False, cloud: str = "anthropic") -> list[ModelSpe
     if not real:
         return [
             ModelSpec("Gemma 4 (untrained)", "mock", "baseline", training="untrained"),
-            ModelSpec("Gemma 4 (tool-trained)", "mock", "specialized", training="tool-trained"),
+            ModelSpec("Gemma 4 (tool-augmented)", "mock", "specialized", training="tool-augmented"),
             ModelSpec("Frontier (untrained)", "mock", "frontier", training="untrained"),
         ]
     if cloud == "anthropic":
@@ -61,8 +61,8 @@ def default_specs(real: bool = False, cloud: str = "anthropic") -> list[ModelSpe
     base_model = os.environ.get("BASELINE_MODEL", "gemma4")
     return [
         ModelSpec("Gemma 4 (untrained)", "local", base_model, training="untrained"),
-        ModelSpec("Gemma 4 (tool-trained)", "local",
-                  os.environ.get("TUNED_MODEL", base_model), training="tool-trained"),
+        ModelSpec("Gemma 4 (tool-augmented)", "local",
+                  os.environ.get("TUNED_MODEL", base_model), training="tool-augmented"),
         cloud_spec,
     ]
 

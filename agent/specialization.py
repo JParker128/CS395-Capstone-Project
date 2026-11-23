@@ -74,7 +74,7 @@ UNTRAINED = Specialization(
 
 # Trained on the four vulnerability classes and the tools/techniques for them.
 TOOL_TRAINED = Specialization(
-    label="tool-trained",
+    label="tool-augmented",
     tool_trained=True,
     techniques=_ADVANCED,
     system_prompt=(
@@ -89,8 +89,9 @@ TOOL_TRAINED = Specialization(
 )
 
 
-PROFILES = {"untrained": UNTRAINED, "tool-trained": TOOL_TRAINED,
-            "tool_trained": TOOL_TRAINED}
+PROFILES = {"untrained": UNTRAINED,
+            "tool-augmented": TOOL_TRAINED, "tool_augmented": TOOL_TRAINED,
+            "tool-trained": TOOL_TRAINED, "tool_trained": TOOL_TRAINED}
 
 
 def get(name: str) -> Specialization:

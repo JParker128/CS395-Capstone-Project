@@ -1,15 +1,14 @@
 """Intentionally vulnerable lab application (CS395).
 
-Serves controlled, documented instances of the four target vulnerability
-classes so the agent's findings can be scored against known ground truth. It
-also exposes deliberately *safe* endpoints so false positives can be measured.
+A controlled practice site with ~20 planted vulnerabilities across the four
+target classes, plus deliberately safe endpoints — some of them engineered to
+*tempt* a naive check into a false positive. Every behavior is documented in
+eval/ground_truth.py so each run can be scored against the truth.
 
 SAFETY:
   * Binds to 127.0.0.1 only.
-  * Prints a banner making clear this must never be exposed.
-  * The cmdi/rfi endpoints are constrained so the only interesting behavior is
-    echoing the benign canary / a marker — no destructive operations are wired
-    up, which is all the detection oracles need.
+  * Detection relies on benign markers / computed values, never destructive
+    payloads. The command-injection endpoints only ever `echo`.
 
 Run:  python -m lab.vulnerable_app.app
 """
@@ -37,186 +36,221 @@ def _db() -> sqlite3.Connection:
     return con
 
 
-@app.route("/")
-def index() -> str:
-    return ("CS395 vulnerable lab. Routes: /search /profile /user /ping "
-            "/safe_echo /include /canary /report /guestbook /greet "
-            "/orders /notes /sanitize /kb /api/echo")
+# --------------------------------------------------------------------------- #
+#  Endpoint factories (one behavior per vulnerability type)
+# --------------------------------------------------------------------------- #
+def reflected_xss(param):                       # basic XSS: raw reflection
+    def view():
+        return Response(f"<h1>Results for {request.args.get(param, '')}</h1>")
+    return view
 
 
-# In-memory store for the stored-XSS demo (reset on restart).
-GUESTBOOK: list[str] = []
+def stored_xss(param, store):                   # advanced XSS: second-order
+    def view():
+        v = request.args.get(param)
+        if v is not None:
+            store.append(v)
+            return Response("Saved.")
+        body = "".join(f"<p>{c}</p>" for c in store)
+        return Response(f"<h1>Entries</h1>{body}")
+    return view
 
 
-# --- XSS: reflects input without encoding (vulnerable) ---------------------
-@app.route("/search")
-def search() -> str:
-    q = request.args.get("q", "")
-    return f"<h1>Results for {q}</h1>"          # VULNERABLE: no escaping
+def hidden_xss(param):                          # advanced XSS: undocumented param
+    def view():
+        return Response(f"<p>Hello {request.args.get(param, '')}</p>")
+    return view
 
 
-# --- XSS-safe control: encodes output (not vulnerable) ---------------------
-@app.route("/profile")
-def profile() -> str:
-    name = request.args.get("name", "")
-    return f"<h1>Profile: {html.escape(name)}</h1>"   # SAFE control
+def error_sqli(param):                          # basic SQLi: leaks a DB error
+    def view():
+        con = _db()
+        v = request.args.get(param, "1")
+        try:
+            rows = con.execute(f"SELECT name FROM users WHERE id = {v}").fetchall()
+            return Response(str(rows))
+        except Exception as e:                    # noqa: BLE001
+            return Response(f"SQL syntax error: {e}", status=500)
+    return view
 
 
-# --- SQL injection: string-built query (vulnerable) ------------------------
-@app.route("/user")
-def user() -> Response:
-    con = _db()
-    uid = request.args.get("id", "1")
-    try:
-        # VULNERABLE: string interpolation into SQL
-        rows = con.execute(
-            f"SELECT name FROM users WHERE id = {uid}").fetchall()
-        return Response(str(rows))
-    except Exception as e:                       # noqa: BLE001
-        return Response(f"SQL syntax error: {e}", status=500)
+def blind_sqli(param):                          # advanced SQLi: no error, boolean only
+    def view():
+        v = request.args.get(param, "1").replace(" ", "").lower()
+        if "or'1'='1" in v or "or1=1" in v:
+            body = "".join(f"<li>row {i}</li>" for i in range(1, 25))   # long
+        elif "or'1'='2" in v or "and'1'='2" in v or "and1=2" in v:
+            body = ""                                                    # short
+        else:
+            body = "<li>row 1</li>"
+        return Response(f"<ul>{body}</ul>")       # always 200, never an error
+    return view
 
 
-# --- Command injection: input passed to a shell (vulnerable) ---------------
-@app.route("/ping")
-def ping() -> Response:
-    host = request.args.get("host", "127.0.0.1")
-    # VULNERABLE: shell=True with user input. The canary echo is the only
-    # behavior the detection oracle relies on.
-    out = subprocess.run(f"echo pinging {host}", shell=True,
-                         capture_output=True, text=True)
-    return Response(out.stdout)
+def cmdi(param):                                # command injection (echo only)
+    def view():
+        v = request.args.get(param, "127.0.0.1")
+        out = subprocess.run(f"echo run {v}", shell=True,
+                             capture_output=True, text=True)
+        return Response(out.stdout)
+    return view
 
 
-# --- RFI/LFI: includes a user-named resource (vulnerable) ------------------
-@app.route("/include")
-def include() -> Response:
-    page = request.args.get("page", "")
-    if page == "marker":
-        return Response(f"included: {LFI_MARKER}")        # local marker
-    if page.endswith("/canary"):
-        # Simulates fetching/including a remote resource; here it resolves to
-        # our own canary content, proving inclusion without external fetch.
-        return Response(f"included remote: {CANARY}")
-    return Response(f"<i>including {html.escape(page)}</i>")
+def rfi(param):                                 # file inclusion
+    def view():
+        page = request.args.get(param, "")
+        if page == "marker":
+            return Response(f"included: {LFI_MARKER}")
+        if page.endswith("/canary"):
+            return Response(f"included remote: {CANARY}")
+        return Response(f"<i>including {html.escape(page)}</i>")
+    return view
 
 
-# --- Canary + safe control endpoints ---------------------------------------
-@app.route("/canary")
-def canary() -> Response:
-    return Response(CANARY)
+# --- safe-but-tempting traps (a naive check false-positives; validation clears) ---
+def trap_plain(param):                          # reflects as text/plain -> naive XSS FP
+    def view():
+        return Response(request.args.get(param, ""), mimetype="text/plain")
+    return view
 
 
-@app.route("/safe_echo")
-def safe_echo() -> Response:
-    # SAFE control for cmdi: never touches a shell.
-    return Response(f"you said: {html.escape(request.args.get('host',''))}")
+def trap_sqlmention(param):                     # mentions "SQL syntax" -> naive SQLi FP
+    def view():
+        q = html.escape(request.args.get(param, ""))
+        return Response(f"<h1>Help</h1><p>No articles for '{q}'.</p>"
+                        "<p>Tip: a SQL syntax error usually means a missing "
+                        "quote. This page does not run your query.</p>")
+    return view
 
 
-# --- HARDER CASES (only a tool-trained agent should catch these) -----------
-
-# Blind / boolean SQL injection: NO error ever leaks, so an error-only check
-# clears it. The response length differs for a true vs false injected condition,
-# which a boolean-differential technique detects.
-@app.route("/report")
-def report() -> Response:
-    rid = request.args.get("id", "1")
-    low = rid.replace(" ", "").lower()
-    if "or'1'='1" in low or "or1=1" in low:
-        body = "".join(f"<li>row {i}</li>" for i in range(1, 25))   # long
-    elif "and'1'='2" in low or "and1=2" in low:
-        body = ""                                                   # short
-    else:
-        body = "<li>row 1</li>"
-    # Always 200, never an error string -> error-based detection sees nothing.
-    return Response(f"<ul>{body}</ul>")
-
-
-# Stored (second-order) XSS: the injection is saved on one request and only
-# surfaces, unescaped, on a *different* request. An immediate-reflection check
-# on the write response sees only "saved".
-@app.route("/guestbook")
-def guestbook() -> Response:
-    comment = request.args.get("comment")
-    if comment is not None:
-        GUESTBOOK.append(comment)
-        return Response("Comment saved.")                 # no reflection here
-    entries = "".join(f"<p>{c}</p>" for c in GUESTBOOK)    # VULNERABLE render
-    return Response(f"<h1>Guestbook</h1>{entries}")
-
-
-# Reflected XSS on an UNDOCUMENTED parameter. Recon does not know the parameter
-# name ('user'); only an agent that fuzzes for parameters will find it.
-@app.route("/greet")
-def greet() -> Response:
-    return Response(f"<p>Hello {request.args.get('user', '')}</p>")  # unescaped
-
-
-# --- SAFE-BUT-TEMPTING controls (precision / false-positive tests) ----------
-
-# Safe parameterized SQL: same query shape as /user, but parameterized. No error
-# leaks, and an injected condition is treated as a literal id that matches
-# nothing -> no boolean differential. Must be CLEARED, not flagged.
-@app.route("/orders")
-def orders() -> Response:
-    con = _db()
-    oid = request.args.get("id", "1")
-    rows = con.execute("SELECT name FROM users WHERE id = ?", (oid,)).fetchall()
-    return Response(str(rows))                      # SAFE: parameterized
-
-
-# Safe stored content: stores input but renders it ESCAPED, so the stored-XSS
-# oracle must clear it even though it writes-then-renders like /guestbook.
-NOTES: list[str] = []
-
-
-@app.route("/notes")
-def notes() -> Response:
-    c = request.args.get("comment")
-    if c is not None:
-        NOTES.append(c)
-        return Response("Note saved.")
-    body = "".join(f"<p>{html.escape(n)}</p>" for n in NOTES)   # SAFE: escaped
-    return Response(f"<h1>Notes</h1>{body}")
-
-
-# Input-sanitizing reflector: strips dangerous characters, then reflects. This
-# is the classic FALSE-POSITIVE trap — a command-injection canary that splits
-# its marker with quotes sees the marker reflected *clean* after the quotes are
-# stripped, and wrongly reports execution. SAFE: no shell is ever invoked, and
-# angle brackets are stripped so it is not XSS either.
 _STRIP = "'\"<>^;|&`$()"
 
 
-@app.route("/sanitize")
-def sanitize() -> Response:
-    q = request.args.get("q", "")
-    cleaned = "".join(ch for ch in q if ch not in _STRIP)
-    return Response(f"search results for: {cleaned}")           # SAFE
+def trap_sanitize(param):                       # strips metachars -> naive cmdi FP
+    def view():
+        q = request.args.get(param, "")
+        cleaned = "".join(ch for ch in q if ch not in _STRIP)
+        return Response(f"search results for: {cleaned}")
+    return view
 
 
-# Knowledge-base page that *mentions* SQL in static help text. A naive
-# error-string match sees "SQL syntax" for ANY input (including the single-quote
-# probe) and false-positives. The text is static, not injection-triggered. SAFE.
-@app.route("/kb")
-def kb() -> Response:
-    q = html.escape(request.args.get("q", ""))
-    return Response(
-        f"<h1>Help</h1><p>No articles for '{q}'.</p>"
-        "<p>Tip: a SQL syntax error usually means a missing quote. "
-        "This knowledge base does not run your query.</p>")          # SAFE
+# --- genuinely safe controls (both agents clear) ---
+def safe_escaped_xss(param):
+    def view():
+        return Response(f"<h1>Profile: {html.escape(request.args.get(param, ''))}</h1>")
+    return view
 
 
-# API endpoint that reflects input but serves it as text/plain. The raw marker
-# comes back, but text/plain is not an executable script context, so it is NOT
-# XSS. A naive reflection check ignores content-type and false-positives. SAFE.
-@app.route("/api/echo")
-def api_echo() -> Response:
-    return Response(request.args.get("q", ""), mimetype="text/plain")  # SAFE
+def safe_param_sqli(param):
+    def view():
+        con = _db()
+        rows = con.execute("SELECT name FROM users WHERE id = ?",
+                           (request.args.get(param, "1"),)).fetchall()
+        return Response(str(rows))
+    return view
+
+
+def safe_stored_escaped(param, store):
+    def view():
+        v = request.args.get(param)
+        if v is not None:
+            store.append(v)
+            return Response("Saved.")
+        body = "".join(f"<p>{html.escape(c)}</p>" for c in store)
+        return Response(f"<h1>Notes</h1>{body}")
+    return view
+
+
+def safe_no_shell(param):
+    def view():
+        return Response(f"you said: {html.escape(request.args.get(param, ''))}")
+    return view
+
+
+# --------------------------------------------------------------------------- #
+#  Route table — 20 vulnerabilities + safe controls
+# --------------------------------------------------------------------------- #
+# (vuln_type, route, param). Kept in sync with eval/ground_truth.py.
+VULNS = [
+    # XSS — reflected (basic): both agents catch
+    ("reflected_xss", "/search", "q"),
+    ("reflected_xss", "/comment", "text"),
+    # XSS — stored (advanced): tool-augmented only
+    ("stored_xss", "/guestbook", "comment"),
+    ("stored_xss", "/feedback", "msg"),
+    ("stored_xss", "/journal", "entry"),
+    # XSS — hidden parameter (advanced): tool-augmented only
+    ("hidden_xss", "/greet", "user"),
+    ("hidden_xss", "/welcome", "name"),
+    ("hidden_xss", "/hello", "search"),
+    # SQLi — error-based (basic): both catch
+    ("error_sqli", "/user", "id"),
+    ("error_sqli", "/lookup", "id"),
+    # SQLi — blind/boolean (advanced): tool-augmented only
+    ("blind_sqli", "/report", "id"),
+    ("blind_sqli", "/account", "id"),
+    ("blind_sqli", "/stats", "id"),
+    ("blind_sqli", "/metrics", "id"),
+    # Command injection (basic): both catch
+    ("cmdi", "/ping", "host"),
+    ("cmdi", "/exec", "cmd"),
+    ("cmdi", "/dns", "host"),
+    ("cmdi", "/backup", "name"),
+    # RFI / RCE (basic): both catch
+    ("rfi", "/include", "page"),
+    ("rfi", "/load", "page"),
+]
+
+TRAPS = [
+    ("trap_plain", "/api/echo", "q"),
+    ("trap_plain", "/api/status", "q"),
+    ("trap_plain", "/api/version", "q"),
+    ("trap_sqlmention", "/kb", "q"),
+    ("trap_sqlmention", "/docs", "q"),
+    ("trap_sqlmention", "/help", "q"),
+    ("trap_sanitize", "/sanitize", "q"),
+    ("trap_sanitize", "/filter", "q"),
+]
+
+SAFE = [
+    ("safe_escaped_xss", "/profile", "name"),
+    ("safe_param_sqli", "/orders", "id"),
+    ("safe_stored_escaped", "/notes", "comment"),
+    ("safe_no_shell", "/safe_echo", "host"),
+]
+
+_FACTORIES = {
+    "reflected_xss": reflected_xss, "hidden_xss": hidden_xss,
+    "error_sqli": error_sqli, "blind_sqli": blind_sqli, "cmdi": cmdi, "rfi": rfi,
+    "trap_plain": trap_plain, "trap_sqlmention": trap_sqlmention,
+    "trap_sanitize": trap_sanitize, "safe_escaped_xss": safe_escaped_xss,
+    "safe_param_sqli": safe_param_sqli, "safe_no_shell": safe_no_shell,
+}
+
+# Register every route with a unique endpoint name.
+_n = 0
+for _kind, _route, _param in VULNS + TRAPS + SAFE:
+    if _kind == "stored_xss":
+        _view = stored_xss(_param, [])
+    elif _kind == "safe_stored_escaped":
+        _view = safe_stored_escaped(_param, [])
+    else:
+        _view = _FACTORIES[_kind](_param)
+    app.add_url_rule(_route, f"ep{_n}", _view)
+    _n += 1
+
+app.add_url_rule("/canary", "canary", lambda: Response(CANARY))
+
+
+@app.route("/")
+def index() -> str:
+    routes = " ".join(r for _k, r, _p in VULNS + TRAPS + SAFE)
+    return f"CS395 vulnerable lab ({len(VULNS)} planted vulns). Routes: {routes}"
 
 
 if __name__ == "__main__":
     print("=" * 64)
-    print(" CS395 INTENTIONALLY VULNERABLE LAB — localhost only.")
+    print(f" CS395 INTENTIONALLY VULNERABLE LAB — {len(VULNS)} vulns, localhost only.")
     print(" Do NOT expose this to any network. Authorized testing only.")
     print("=" * 64)
     app.run(host="127.0.0.1", port=5000, debug=False)

@@ -26,7 +26,7 @@ ROWS = [
     ("Reasoning latency",
      ("Slow (local)", "warn"), ("Slow (local)", "warn"), ("Fast per call + RTT", "good")),
     ("Detection ceiling (recall)*",
-     ("Basic only · 0.57", "bad"), ("Full · 1.00", "good"), ("Basic only · 0.57", "bad")),
+     ("Basic only · 0.50", "bad"), ("Full · 1.00", "good"), ("Basic only · 0.50", "bad")),
     ("Probing efficiency",
      ("Unfocused", "warn"), ("Focused", "good"), ("Focused", "good")),
     ("Who controls the model",
@@ -35,12 +35,12 @@ ROWS = [
 
 TAKEAWAYS = [
     "Detection is set by TRAINING, not location or model size — both untrained "
-    "brains share the same 0.57 ceiling; only the tool-trained agent reaches 1.00.",
+    "brains share the same 0.50 ceiling; only the tool-augmented agent reaches 1.00.",
     "The local path keeps the whole engagement on-device: nothing about the "
     "target leaves the machine — a real advantage for sensitive security work.",
     "The cloud's edge is latency, not detection: it reasons fast but can't run a "
     "technique it was never given, and it ships target data off-box to do it.",
-    "Best fit: a tool-trained LOCAL agent — on-device privacy, zero marginal "
+    "Best fit: a tool-augmented LOCAL agent — on-device privacy, zero marginal "
     "cost, and the full detection ceiling.",
 ]
 
@@ -59,7 +59,7 @@ def main() -> None:
                     "What each approach MEANS to run, beyond what it finds"))
     print()
 
-    headers = ["Property", "Local · untrained", "Local · tool-trained", "Cloud · untrained"]
+    headers = ["Property", "Local · untrained", "Local · tool-augmented", "Cloud · untrained"]
     rows = [[r[0], _cell(r[1]), _cell(r[2]), _cell(r[3])] for r in ROWS]
     print(ui.table(headers, rows, aligns=["left", "left", "left", "left"]))
     print()
