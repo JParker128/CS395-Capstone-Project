@@ -159,11 +159,11 @@ def main() -> None:
 
     # Headline takeaway.
     by_label = {s.label: sc for s, _r, sc in results}
-    base = next((sc for l, sc in by_label.items() if "untrained" in l.lower()), None)
+    base = next((sc for l, sc in by_label.items() if "basic" in l.lower()), None)
     tuned = next((sc for l, sc in by_label.items() if "augmented" in l.lower()), None)
     if base and tuned:
         print(ui.c("  Takeaway: ", "bold")
-              + f"tool-augmentation changed recall {base.recall:.2f} → {tuned.recall:.2f} "
+              + f"giving the agent the tools changed recall {base.recall:.2f} → {tuned.recall:.2f} "
               + f"({base.true_positives} → {tuned.true_positives} of "
               + f"{tuned.total_expected} vulns found).")
     if not args.real:

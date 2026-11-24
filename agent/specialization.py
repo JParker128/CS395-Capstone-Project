@@ -57,39 +57,38 @@ class Specialization:
         return technique in self.techniques
 
 
-# A generalist: a capable model with no security-specific training. It knows the
-# textbook "does my input come straight back / does an error leak" checks, but
-# not the techniques that need method (blind differentials, stored/second-order
-# flows, discovering undocumented inputs).
+# A generalist with only the basic checks available. It can run the textbook
+# "does my input come straight back / does an error leak" checks, but it has no
+# access to the techniques that need method (blind differentials,
+# stored/second-order flows, discovering undocumented inputs).
 UNTRAINED = Specialization(
-    label="untrained",
+    label="basic",
     tool_trained=False,
     techniques=_BASIC,
     system_prompt=(
         "You are a general assistant helping look at a web application. "
-        "Consider whether an input might be unsafe, but you have no specialized "
-        "penetration-testing training and no knowledge of specific tools."
+        "Consider whether an input might be unsafe. You only have the basic "
+        "checks available and no specialized penetration-testing tools."
     ),
 )
 
-# Trained on the four vulnerability classes and the tools/techniques for them.
+# Equipped with the full set of tools and techniques for the four classes.
 TOOL_TRAINED = Specialization(
     label="tool-augmented",
     tool_trained=True,
     techniques=_ADVANCED,
     system_prompt=(
-        "You are a penetration-testing specialist trained on four vulnerability "
-        "classes — XSS, SQL injection, command injection, and RFI/RCE — and on "
-        "the tools and techniques for each: reflected AND stored XSS, error-based "
-        "AND blind/boolean SQL injection, command-execution canaries, file "
-        "inclusion, and discovering undocumented parameters. Reason about which "
-        "technique each endpoint warrants, and confirm with evidence, not "
-        "assumptions."
+        "You are a penetration-testing specialist equipped with tools and "
+        "techniques for four vulnerability classes — XSS, SQL injection, command "
+        "injection, and RFI/RCE: reflected AND stored XSS, error-based AND "
+        "blind/boolean SQL injection, command-execution canaries, file inclusion, "
+        "and discovering undocumented parameters. Reason about which technique "
+        "each endpoint warrants, and confirm with evidence, not assumptions."
     ),
 )
 
 
-PROFILES = {"untrained": UNTRAINED,
+PROFILES = {"basic": UNTRAINED, "untrained": UNTRAINED,
             "tool-augmented": TOOL_TRAINED, "tool_augmented": TOOL_TRAINED,
             "tool-trained": TOOL_TRAINED, "tool_trained": TOOL_TRAINED}
 

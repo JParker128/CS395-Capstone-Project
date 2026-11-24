@@ -27,7 +27,7 @@ authorized to test.
   explanation is never treated as a confirmed finding.
 - **Specialization, not just model size.** A `Specialization` profile controls
   the system prompt and which detection techniques each subagent may run:
-  - `untrained` — naive textbook checks only.
+  - `basic` — naive textbook checks only.
   - `tool-augmented` — adds the techniques that need method (stored XSS, blind
     SQLi, parameter discovery) **and validates** basic signals to avoid false
     positives.
@@ -78,19 +78,19 @@ and the **training** (what techniques it knows).
 
 | Contender | Brain | Training |
 |-----------|-------|----------|
-| Gemma 4 (untrained) | local Gemma 4 | basic checks only |
+| Gemma 4 (basic) | local Gemma 4 | basic checks only |
 | Gemma 4 (tool-augmented) | **same** local Gemma 4 | the four classes + their tools/techniques |
-| Frontier (untrained) | cloud (Anthropic / OpenAI / Foundry) | basic checks only |
+| Frontier (basic) | cloud (Anthropic / OpenAI / Foundry) | basic checks only |
 
 The two Gemma contenders use the **same base model** on purpose — the only
 difference is training — which isolates the effect of specialization from the
-effect of the model. The cloud contender is untrained to test whether raw
+effect of the model. The cloud contender runs basic-only to test whether raw
 capability can substitute for training (it can't: it can't run a technique it
 was never given).
 
 ### Detection techniques
 
-| Class | Basic (untrained) | Advanced (tool-augmented) |
+| Class | Basic | Advanced (tool-augmented) |
 |---|---|---|
 | XSS | reflected marker | stored / second-order; **content-type validation** |
 | SQL injection | error-based | blind/boolean differential; **error-trigger validation** |
@@ -102,7 +102,7 @@ was never given).
 
 The lab includes safe-but-tempting controls designed to trick each naive check —
 a `text/plain` reflector, a page that merely mentions "SQL syntax", and a
-quote-stripping sanitizer. The **untrained** agent takes the bait (false
+quote-stripping sanitizer. The **basic** agent takes the bait (false
 positives); the **tool-augmented** agent validates and clears all of them.
 Expanding this suite is what surfaced, and fixed, a real command-injection false
 positive (see `agent/subagents/cmdi.py`).
@@ -114,9 +114,9 @@ using the **simulated reasoning layer**:
 
 | Contender | Found | False+ | Precision | Recall | F1 |
 |---|---|---|---|---|---|
-| Gemma 4 · untrained | 10 / 20 | 8 | 0.56 | 0.50 | 0.53 |
+| Gemma 4 · basic | 10 / 20 | 8 | 0.56 | 0.50 | 0.53 |
 | Gemma 4 · tool-augmented | 20 / 20 | 0 | 1.00 | 1.00 | 1.00 |
-| Frontier · untrained | 10 / 20 | 8 | 0.56 | 0.50 | 0.53 |
+| Frontier · basic | 10 / 20 | 8 | 0.56 | 0.50 | 0.53 |
 
 > These numbers use simulated reasoning so the pipeline runs with zero setup.
 > They are **not** claims about any real model — run `--real` for actual
@@ -198,7 +198,7 @@ pentest-agent/
   config.py                 central configuration (models, tools, safety)
   agent/
     llm.py                  pluggable brains: local Gemma, Anthropic, OpenAI, Foundry, mock
-    specialization.py       untrained vs tool-augmented profiles (technique gating)
+    specialization.py       basic vs tool-augmented profiles (technique gating)
     coordinator.py          orchestrator: authorization, recon, dispatch, adjudication
     schema.py               Finding / Evidence / Target types
     subagents/              recon, xss, sqli, cmdi, rfi_rce

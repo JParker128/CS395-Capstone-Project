@@ -34,8 +34,9 @@ ROWS = [
 ]
 
 TAKEAWAYS = [
-    "Detection is set by TRAINING, not location or model size — both untrained "
-    "brains share the same 0.50 ceiling; only the tool-augmented agent reaches 1.00.",
+    "Detection is set by which TOOLS the agent can use, not location or model "
+    "size — both basic brains share the same 0.50 ceiling; only the "
+    "tool-augmented agent reaches 1.00.",
     "The local path keeps the whole engagement on-device: nothing about the "
     "target leaves the machine — a real advantage for sensitive security work.",
     "The cloud's edge is latency, not detection: it reasons fast but can't run a "
@@ -59,7 +60,7 @@ def main() -> None:
                     "What each approach MEANS to run, beyond what it finds"))
     print()
 
-    headers = ["Property", "Local · untrained", "Local · tool-augmented", "Cloud · untrained"]
+    headers = ["Property", "Local · basic", "Local · tool-augmented", "Cloud · basic"]
     rows = [[r[0], _cell(r[1]), _cell(r[2]), _cell(r[3])] for r in ROWS]
     print(ui.table(headers, rows, aligns=["left", "left", "left", "left"]))
     print()

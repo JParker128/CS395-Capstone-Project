@@ -39,28 +39,28 @@ def default_specs(real: bool = False, cloud: str = "anthropic") -> list[ModelSpe
     """
     if not real:
         return [
-            ModelSpec("Gemma 4 (untrained)", "mock", "baseline", training="untrained"),
+            ModelSpec("Gemma 4 (basic)", "mock", "baseline", training="basic"),
             ModelSpec("Gemma 4 (tool-augmented)", "mock", "specialized", training="tool-augmented"),
-            ModelSpec("Frontier (untrained)", "mock", "frontier", training="untrained"),
+            ModelSpec("Frontier (basic)", "mock", "frontier", training="basic"),
         ]
     if cloud == "anthropic":
-        cloud_spec = ModelSpec("Claude (untrained)", "anthropic",
+        cloud_spec = ModelSpec("Claude (basic)", "anthropic",
                                os.environ.get("ANTHROPIC_MODEL", "claude-sonnet-4-5"),
-                               training="untrained")
+                               training="basic")
     elif cloud == "foundry":
-        cloud_spec = ModelSpec("Foundry GPT (untrained)", "foundry",
+        cloud_spec = ModelSpec("Foundry GPT (basic)", "foundry",
                                os.environ.get("AZURE_OPENAI_DEPLOYMENT", ""),
-                               training="untrained")
+                               training="basic")
     else:
-        cloud_spec = ModelSpec("GPT (untrained)", "openai",
+        cloud_spec = ModelSpec("GPT (basic)", "openai",
                                os.environ.get("OPENAI_MODEL", "gpt-4o"),
-                               training="untrained")
+                               training="basic")
     # Baseline and tool-trained use the SAME base model on purpose: the only
     # thing that differs is the specialization. That isolates the effect of
     # training from the effect of the model.
     base_model = os.environ.get("BASELINE_MODEL", "gemma4")
     return [
-        ModelSpec("Gemma 4 (untrained)", "local", base_model, training="untrained"),
+        ModelSpec("Gemma 4 (basic)", "local", base_model, training="basic"),
         ModelSpec("Gemma 4 (tool-augmented)", "local",
                   os.environ.get("TUNED_MODEL", base_model), training="tool-augmented"),
         cloud_spec,
